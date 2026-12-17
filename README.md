@@ -160,15 +160,13 @@ The resulting bundle is written to
 
 ## Linux app
 
-A prebuilt Linux **aarch64 (ARM64)** build is available in `release/Linux/`:
+Linux **x86_64** packages (`.deb` and `.AppImage`) are produced by the GitHub
+Actions workflow on every push and attached to the GitHub Release:
 
-- `MusicApp-0.1.0-linux-aarch64.deb` — Debian/Ubuntu package
-  (`sudo apt install ./MusicApp-0.1.0-linux-aarch64.deb`)
-- `MusicApp-0.1.0-linux-aarch64.AppImage` — portable application
+- `MusicApp-<version>-linux-x86_64.deb` — Debian/Ubuntu package
+  (`sudo apt install ./MusicApp-<version>-linux-x86_64.deb`)
+- `MusicApp-<version>-linux-x86_64.AppImage` — portable application
   (`chmod +x` then run; requires WebKitGTK 4.1 and GTK 3)
-
-Linux **x86_64** packages (`.deb` and `.AppImage`) and the Windows installers
-are produced by the GitHub Actions workflow on every push.
 
 ## Using the app
 
@@ -284,4 +282,4 @@ artwork, lyrics and all other fields.
 - Automatic rename rejects invalid names, extension changes and existing destination files; batch rename collisions are blocked in the preview. A failed rename after tags were written leaves the file at its original path (the error is shown in the result toast).
 - Apple Music results depend on the selected store country and on the public iTunes Search API. Deezer results depend on the public Deezer API and CDN; some fields (composer, comment, lyrics) are never provided by metadata providers and are kept from the file.
 - The app sends network requests only to `itunes.apple.com`, Apple's artwork CDN (`mzstatic.com`), `api.deezer.com`, Deezer's artwork CDN (`dzcdn.net`), `api.genius.com` and `genius.com` (via `curl` fallback when blocked).
-- Updated macOS, Windows and Linux x86_64 builds are produced by the GitHub Actions workflow on every push; the prebuilt Linux aarch64 packages in `release/Linux/` were built locally on ARM64 Linux.
+- Updated macOS, Windows and Linux x86_64 builds are produced by the GitHub Actions workflow on every push; no prebuilt bundles are stored in the repository.
