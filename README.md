@@ -1,0 +1,227 @@
+# MusicApp
+
+Desktop app (Tauri v2 + React + TypeScript) that completes the tags of **MP3** and
+**FLAC** files using metadata and cover art from the public **iTunes Search API
+(Apple Music)** and lyrics from **Genius.com**.
+
+Every change is previewed and confirmed before anything is written to disk.
+
+## Features
+
+- **Import** single MP3/FLAC files or whole folders (recursive scan optional).
+- **Search queries come from the file's existing tags** (title + artist), never
+  from the filename. An untagged file must be matched manually.
+- **Auto-match** ranks relevant Apple Music results by:
+  - title/artist similarity (accent- and case-insensitive);
+  - exclusion of live/remix/karaoke/cover variants unless the file metadata
+    itself carries that qualifier;
+  - **Explicit** preference (configurable);
+  - **Deluxe edition** preference (configurable).
+- **Multiple albums for the same song?** Auto-match never guesses: it queues the
+  track in an **album chooser** grouped by album (editions of the same album are
+  variants of one card, best variant pre-selected). You pick the album; skipped
+  tracks can be reopened from the track banner.
+- **Singles**: Apple's `- Single` / `– Single` suffix is stripped from the album
+  name (configurable).
+- **Various Artists**: optional setting to write `Various Artists` in the Album
+  Artist tag for compilation/soundtrack/multi-artist albums (localized album
+  artist names such as `Artisti Vari` are also normalised to `Various Artists`).
+  The track's own Artist tag stays the performer of the individual track.
+- **Cover art** is fetched from Apple Music using the
+  `{size}x{size}bb` URL format (default `1500x1500bb`). The image returned by
+  Apple is stored **as-is**, even when its dimensions differ from the requested
+  size; the actual width×height is shown in the UI and preview.
+- **Lyrics** are searched on Genius and extracted from the song page. A free
+  Genius API Client Access Token is **optional**: without a token MusicApp uses
+  Genius's public website search; if a token is configured the official API is
+  tried first and the public search is used as fallback. Storage is configurable:
+  - embedded in the file (ID3v2 `USLT` for MP3, `LYRICS` for FLAC);
+  - sidecar `.lrc` file next to the track;
+  - both.
+- **Per-track field selection**: choose which tags to auto-fill/overwrite.
+- **Existing tags policy**: selected fields are overwritten; when
+  *“Sovrascrivi i tag selezionati e rimuovi gli altri”* is enabled (default),
+  all other tags and pictures already in the file are removed. Otherwise only
+  selected fields are touched.
+- **Automatic ID3v1 copy (MP3)**: when enabled (default), after writing ID3v2
+  tags the same final values are mirrored into an ID3v1 (“tag 1”) tag: title,
+  artist, album, year, track number, comment and genre. ID3v1 is limited to 30
+  characters per text field, stores text in Latin-1 (other characters are
+  replaced with `?`), always writes V1.1, and cannot hold artwork, lyrics,
+  composer, ISRC, totals, etc.
+- **Automatic file rename**: optional setting (default off) to rename each
+  tagged file using the tags that will actually be written. The default
+  template is `{artist} - {album} - {title}` (e.g.
+  `Queen - A Night at the Opera - Bohemian Rhapsody.mp3`) and can be customised
+  in Settings with placeholders `{artist}`, `{album}`, `{title}`,
+  `{trackNumber}`, `{year}`, `{genre}`. Invalid filename characters are
+  replaced with `_`, empty placeholders are collapsed, the original extension
+  is kept, existing destination files are never overwritten and batch
+  collisions are flagged in the preview. Existing `.lrc` sidecars follow the
+  renamed audio file.
+- **Preview & confirmation** dialog before writing shows every write, removal,
+  artwork change, `.lrc` sidecar, rename (old → new file name and final path)
+  and backup path; plans with errors are skipped in batch apply.
+- **Backup** (`.bak` copy next to the original file) is created before writing
+  when enabled (default). The backup keeps the original file name even when the
+  audio file is renamed afterwards.
+- Batch operations: *Match automatico* per track, *Auto-match tutti*, and
+  *Applica tutti* with progress and cancellation for auto-match.
+
+## Requirements
+
+- Node.js 20+ and npm
+- Rust (stable) and the [Tauri v2 system prerequisites](https://v2.tauri.app/start/prerequisites/)
+  for your OS (on macOS: Xcode Command Line Tools)
+- A Genius API Client Access Token is optional and only needed to use the
+  official Genius API instead of the public website search.
+
+An `.npmrc` with `legacy-peer-deps=true` is included so `npm install` resolves
+the React 19 / Vitest 4 peer dependency graph on npm 9.
+
+## Development
+
+```bash
+npm install
+npm run tauri dev      # run the desktop app in development
+npm run tauri build    # build a release bundle
+```
+
+Useful checks:
+
+```bash
+npm test                                   # frontend unit + render tests (Vitest)
+npm run build                              # tsc + vite build
+cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust backend tests
+```
+
+## macOS app
+
+A prebuilt **universal** macOS bundle (Apple Silicon + Intel, macOS 11 or later)
+is available in `release/macOS/`:
+
+- `MusicApp.app` — ready-to-use application bundle
+- `MusicApp-0.1.0-macos-universal.zip` — zipped bundle for distribution
+
+The bundle is ad-hoc signed (not notarized with an Apple Developer ID). If
+macOS blocks the first launch because the app was downloaded from the internet,
+right-click `MusicApp.app` → **Apri**, or allow it from *Impostazioni di Sistema
+→ Privacy e sicurezza*, or remove the quarantine attribute:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/MusicApp.app
+```
+
+To build from source on a Mac with Xcode Command Line Tools:
+
+```bash
+npm install
+npm run tauri build
+```
+
+The resulting bundle is written to
+`src-tauri/target/release/bundle/macos/MusicApp.app`.
+
+## Using the app
+
+1. **Import** files or a folder. Each file is read with its existing tags.
+2. Selecting a track fills the editor from the embedded tags and, if enabled,
+   runs an Apple Music search using **title + artist from the tags**.
+3. Pick an Apple Music result, or press **Match automatico**:
+   - one album group → the preferred version (Explicit / Deluxe when enabled)
+     is applied and artwork is downloaded;
+   - several album groups → the **album chooser** opens (a queue in batch
+     auto-match);
+   - no relevant result or missing title tag → a clear message is shown instead
+     of guessing.
+4. Fetch lyrics manually from the lyrics panel, or let them be fetched
+   automatically after a match. No token is required; a token is optional.
+5. Review or edit values and field checkboxes, then press **Applica brano** or
+   **Applica tutti**. The confirmation dialog lists writes, removals, artwork,
+   sidecar lyrics, automatic rename and backup path. Confirm to write.
+6. After writing, the track snapshot reloads from the file (and from the new
+   path if it was renamed). A second apply will not rename it again unless the
+   template result changes.
+
+## Settings
+
+Stored in `localStorage` under `musicapp.settings.v1`.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| Store country | `IT` | iTunes Search API `country` parameter. |
+| Results per search | `10` | Number of Apple Music results (1–50). |
+| Prefer Explicit | on | Prefer `explicit` over `cleaned`/`notExplicit` when variants of the same album exist and in search ranking. |
+| Prefer Deluxe | on | Prefer Deluxe/expanded editions of the same album when available. |
+| Strip “- Single” | on | Remove Apple's `- Single` suffix from album names. |
+| Various Artists for multi-artist albums | off | Write `Various Artists` as Album Artist for compilations/soundtracks/multi-artist albums. |
+| Default fields | all 15 | Tags selected by default for each new track. |
+| Overwrite + remove others | on | Remove unselected tags and all other tags/pictures in the file. |
+| Backup before write | on | Write a `.bak` copy of the audio file before changing it. |
+| ID3v1 copy (MP3) | on | Mirror the final tags into the legacy ID3v1 (“tag 1”) tag of MP3 files. |
+| Auto-rename files | off | Rename the audio file after tags are written. |
+| Rename template | `{artist} - {album} - {title}` | File name template; placeholders `{artist}`, `{album}`, `{title}`, `{trackNumber}`, `{year}`, `{genre}`. |
+| Artwork size | `1500` | Requested `{size}x{size}bb` size (500–3000). Returned image is kept as-is regardless of dimensions. |
+| Genius token | empty | Optional Genius API Client Access Token. |
+| Lyrics storage | Embedded | Embedded, `.lrc` sidecar, or both. In sidecar-only mode embedded lyrics are removed. |
+| Auto-fetch lyrics | on | After an Apple match, search Genius automatically (official API with token, otherwise public search). |
+| Recursive scan | on | Include subfolders when importing folders. |
+| Search on select | on | Run an Apple Music search (from file tags) when a track is selected. |
+
+### Genius without a token
+
+Lyrics work even with an empty token field: MusicApp queries Genius's public
+website search (`https://genius.com/api/search/song?q=…`), picks the best match
+and scrapes the lyrics from the song page. If you want to use the official API,
+create a client at <https://genius.com/api-clients> and copy its **Client Access
+Token** into Settings → Testi (Genius). If a configured token is rejected, the
+app falls back to the public search. The token is stored locally in
+`localStorage`.
+
+### Sidecar lyrics format
+
+`.lrc` files are written next to the audio file (same basename) with a short
+LRC header followed by the plain lyrics:
+
+```
+[ti:Title]
+[ar:Artist]
+[al:Album]
+
+lyrics text…
+```
+
+### ID3v1 details
+
+ID3v1 is written only for MP3 files and only when the setting is enabled. It
+copies the final tag values after the ID3v2 write:
+title/artist/album (max 30 Latin-1 bytes each), year, comment (max 28 bytes plus
+the V1.1 track marker), track number and genre (mapped to the ID3v1 genre list
+when the genre name matches). ID3v2 remains the primary tag with full Unicode,
+artwork, lyrics and all other fields.
+
+## Architecture
+
+- `src-tauri/src/`
+  - `apple.rs` — iTunes Search API client and `{size}x{size}bb` artwork URL rewrite.
+  - `artwork.rs` — artwork download (raw bytes kept as returned), data-URL helpers, JPEG/PNG validation.
+  - `genius.rs` — Genius search (official API when a token is set, public website search fallback) + song-page lyrics scraping (`div[data-lyrics-container]`).
+  - `tags.rs` — lofty-based MP3/FLAC tag reading/writing, ID3v1 copy, safe rename, backup, `.lrc` sidecar, unselected-tag removal.
+  - `commands.rs` — Tauri commands: `scan_music_files`, `read_track`, `search_apple_music`, `fetch_artwork`, `fetch_genius_lyrics`, `apply_tags`.
+  - `models.rs` — serde models shared with the frontend (camelCase).
+- `src/`
+  - `App.tsx` — application state, import, search, auto-match queues, lyrics/artwork fetching, apply flow and path updates after rename.
+  - `lib/normalize.ts` — tag-based query, Apple value mapping, `- Single` normalization, Various Artists detection, paths.
+  - `lib/matching.ts` — relevance filtering, explicit/deluxe preference, album grouping and auto-match analysis.
+  - `lib/rename.ts` — rename template rendering and filename sanitisation/truncation.
+  - `lib/planner.ts` — builds the exact `ApplyTagsRequest` plus preview changes/errors/removals/rename conflicts.
+  - `lib/fields.ts`, `lib/settings.ts`, `lib/api.ts`, `lib/format.ts` — field definitions, persisted settings, Tauri wrappers, formatting.
+  - `components/` — sidebar, workspace, metadata form, artwork/lyrics/search panels, settings, album chooser, confirmation dialog.
+
+## Notes and limitations
+
+- Only `.mp3` and `.flac` are supported; other files are ignored during scanning.
+- Lyrics scraping depends on Genius page markup; if the markup changes, extraction may need updating. The public search endpoint is unofficial and can change or rate-limit requests.
+- Automatic rename rejects invalid names, extension changes and existing destination files; batch rename collisions are blocked in the preview. A failed rename after tags were written leaves the file at its original path (the error is shown in the result toast).
+- Apple Music results depend on the selected store country and on the public iTunes Search API.
+- The app sends network requests only to `itunes.apple.com`, Apple's artwork CDN (`mzstatic.com`), `api.genius.com` and `genius.com`.

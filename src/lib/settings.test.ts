@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import {
+  DEFAULT_SETTINGS,
+  SETTINGS_STORAGE_KEY,
+  loadSettings,
+  sanitizeSettings,
+  saveSettings,
+} from "./settings";
+import { ALL_FIELD_IDS } from "./fields";
+
+function memoryStorage() {
+  const data = new Map<string, string>();
+  return {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      data.set(key, value);
+    },
+  };
+}
+
+describe("settings", () => {
+  it("has sane defaults", () => {
+    expect(DEFAULT_SETTINGS.country).toBe("IT");
+    expect(DEFAULT_SETTINGS.artworkSize).toBe(1500);
+    expect(DEFAULT_SETTINGS.removeUnselectedTags).toBe(true);
+    expect(DEFAULT_SETTINGS.stripSingleSuffix).toBe(true);
+    expect(DEFAULT_SETTINGS.preferExplicit).toBe(true);
+    expect(DEFAULT_SETTINGS.preferDeluxe).toBe(true);
+    expect(DEFAULT_SETTINGS.useVariousArtistsForMultiArtistAlbums).toBe(false);
+    expect(DEFAULT_SETTINGS.autoRenameFiles).toBe(false);
+    expect(DEFAULT_SETTINGS.renameTemplate).toBe("{artist} - {album} - {title}");
+    expect(DEFAULT_SETTINGS.writeId3v1).toBe(true);
+    expect(DEFAULT_SETTINGS.fields).toEqual(ALL_FIELD_IDS);
+  });
+
+  it("sanitizes arbitrary input", () => {
+    const clean = sanitizeSettings({
+      country: "us",
+      searchLimit: 999,
+      artworkSize: 10,
+      fields: ["title", "bogus", "title", "artwork"],
+      removeUnselectedTags: "yes",
+      lyricsStorage: "nope",
+      geniusToken: "  abc  ",
+      preferExplicit: false,
+      preferDeluxe: false,
+      useVariousArtistsForMultiArtistAlbums: true,
+      autoRenameFiles: true,
+      renameTemplate: "  {title}\u0000 - {artist}  ",
+      writeId3v1: false,
+    });
+    expect(clean.country).toBe("US");
+    expect(clean.searchLimit).toBe(50);
+    expect(clean.artworkSize).toBe(500);
+    expect(clean.fields).toEqual(["title", "artwork"]);
+    expect(clean.removeUnselectedTags).toBe(true);
+    expect(clean.lyricsStorage).toBe("embedded");
+    expect(clean.geniusToken).toBe("abc");
+    expect(clean.preferExplicit).toBe(false);
+    expect(clean.preferDeluxe).toBe(false);
+    expect(clean.useVariousArtistsForMultiArtistAlbums).toBe(true);
+    expect(clean.autoRenameFiles).toBe(true);
+    expect(clean.renameTemplate).toBe("{title} - {artist}");
+    expect(clean.writeId3v1).toBe(false);
+  });
+
+  it("falls back to the default rename template when blank", () => {
+    expect(sanitizeSettings({ renameTemplate: "   " }).renameTemplate).toBe(
+      "{artist} - {album} - {title}",
+    );
+    expect(sanitizeSettings({ renameTemplate: 42 }).renameTemplate).toBe(
+      "{artist} - {album} - {title}",
+    );
+  });
+
+  it("rejects malformed country codes and preserves an explicit empty field list", () => {
+    const clean = sanitizeSettings({ country: "italy", fields: [] });
+    expect(clean.country).toBe("IT");
+    expect(clean.fields).toEqual([]);
+  });
+
+  it("returns defaults when nothing is stored or JSON is corrupted", () => {
+    const storage = memoryStorage();
+    expect(loadSettings(storage)).toEqual(DEFAULT_SETTINGS);
+    storage.setItem(SETTINGS_STORAGE_KEY, "{broken");
+    expect(loadSettings(storage)).toEqual(DEFAULT_SETTINGS);
+    expect(loadSettings(null)).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it("saves sanitized settings and loads them back", () => {
+    const storage = memoryStorage();
+    const saved = saveSettings(
+      {
+        ...DEFAULT_SETTINGS,
+        country: "gb",
+        searchLimit: 5,
+        fields: ["artist", "title"],
+        lyricsStorage: "both",
+        backupBeforeWrite: false,
+        autoRenameFiles: true,
+        renameTemplate: "{artist} - {title}",
+        writeId3v1: false,
+      },
+      storage,
+    );
+    expect(saved.country).toBe("GB");
+    expect(saved.fields).toEqual(["title", "artist"]);
+    expect(saved.lyricsStorage).toBe("both");
+    const loaded = loadSettings(storage);
+    expect(loaded).toEqual(saved);
+    expect(loaded.backupBeforeWrite).toBe(false);
+    expect(loaded.autoRenameFiles).toBe(true);
+    expect(loaded.renameTemplate).toBe("{artist} - {title}");
+    expect(loaded.writeId3v1).toBe(false);
+  });
+});

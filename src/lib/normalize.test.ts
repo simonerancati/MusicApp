@@ -1,0 +1,164 @@
+import { describe, expect, it } from "vitest";
+import {
+  VARIOUS_ARTISTS,
+  appleValues,
+  backupPathFor,
+  fileSearchQuery,
+  initialValues,
+  isMultiArtistAlbum,
+  lrcPathFor,
+  mergeAppleValues,
+  normalizeAlbumName,
+  pathWithFileName,
+  thumbnailUrl,
+} from "./normalize";
+import { emptyTagValues } from "./fields";
+import { makeAppleTrack, makeFileInfo } from "./testFixtures";
+
+describe("normalizeAlbumName", () => {
+  it("strips Apple's single suffix", () => {
+    expect(normalizeAlbumName("Bohemian Rhapsody - Single")).toBe("Bohemian Rhapsody");
+    expect(normalizeAlbumName("Song – Single")).toBe("Song");
+    expect(normalizeAlbumName("Song — SINGLE")).toBe("Song");
+    expect(normalizeAlbumName("  Song - Single  ")).toBe("Song");
+  });
+
+  it("keeps normal album names untouched", () => {
+    expect(normalizeAlbumName("A Night at the Opera")).toBe("A Night at the Opera");
+    expect(normalizeAlbumName("Single Ladies")).toBe("Single Ladies");
+  });
+});
+
+describe("initialValues and search query", () => {
+  it("uses only metadata already in the file", () => {
+    const untagged = makeFileInfo();
+    const values = initialValues(untagged);
+    expect(values.title).toBe("");
+    expect(values.artist).toBe("");
+    expect(fileSearchQuery(untagged)).toBe("");
+  });
+
+  it("fills initial values from embedded tags and builds the query from them", () => {
+    const info = makeFileInfo({ title: "Bohemian Rhapsody", artist: "Queen", genre: "Rock" });
+    const values = initialValues(info);
+    expect(values.title).toBe("Bohemian Rhapsody");
+    expect(values.artist).toBe("Queen");
+    expect(values.genre).toBe("Rock");
+    expect(fileSearchQuery(info)).toBe("Bohemian Rhapsody Queen");
+  });
+
+  it("builds the query when only one tag is present", () => {
+    expect(fileSearchQuery(makeFileInfo({ title: "Bohemian Rhapsody" }))).toBe(
+      "Bohemian Rhapsody",
+    );
+    expect(fileSearchQuery(makeFileInfo({ artist: "Queen" }))).toBe("Queen");
+  });
+});
+
+describe("appleValues", () => {
+  it("maps Apple fields and strips - Single", () => {
+    const apple = appleValues(makeAppleTrack({ album: "Bohemian Rhapsody - Single" }), true);
+    expect(apple.title).toBe("Bohemian Rhapsody");
+    expect(apple.artist).toBe("Queen");
+    expect(apple.album).toBe("Bohemian Rhapsody");
+    expect(apple.albumArtist).toBe("Queen");
+    expect(apple.trackNumber).toBe("11");
+    expect(apple.trackTotal).toBe("12");
+    expect(apple.discNumber).toBe("1");
+    expect(apple.year).toBe("1975");
+    expect(apple.genre).toBe("Rock");
+    expect(apple.isrc).toBe("GBUM71029604");
+    expect(apple.composer).toBeUndefined();
+    expect(apple.comment).toBeUndefined();
+    expect(apple.lyrics).toBeUndefined();
+  });
+
+  it("keeps the single suffix when disabled and falls back to releaseDate", () => {
+    const apple = appleValues(
+      makeAppleTrack({ album: "Song - Single", year: null, releaseDate: "2021-04-02T00:00:00Z" }),
+      false,
+    );
+    expect(apple.album).toBe("Song - Single");
+    expect(apple.year).toBe("2021");
+  });
+
+  it("uses Various Artists for multi-artist albums only when enabled", () => {
+    const compilation = makeAppleTrack({
+      album: "Suicide Squad: The Album",
+      artist: "twenty one pilots",
+      albumArtist: "Various Artists",
+    });
+    expect(appleValues(compilation, true).albumArtist).toBe("Various Artists");
+    expect(isMultiArtistAlbum(compilation)).toBe(true);
+
+    const soundtrack = makeAppleTrack({
+      album: "A Star Is Born Soundtrack",
+      artist: "Lady Gaga",
+      albumArtist: "Lady Gaga & Bradley Cooper",
+    });
+    expect(appleValues(soundtrack, true, true).albumArtist).toBe(VARIOUS_ARTISTS);
+    expect(appleValues(soundtrack, true, true).artist).toBe("Lady Gaga");
+    expect(appleValues(soundtrack, true, false).albumArtist).toBe("Lady Gaga & Bradley Cooper");
+    expect(isMultiArtistAlbum(soundtrack)).toBe(true);
+
+    const localized = makeAppleTrack({
+      artist: "Artist",
+      albumArtist: "Artisti Vari",
+    });
+    expect(isMultiArtistAlbum(localized)).toBe(true);
+    expect(appleValues(localized, true, true).albumArtist).toBe(VARIOUS_ARTISTS);
+  });
+
+  it("does not treat single-artist albums with featured tracks as various artists", () => {
+    const bowieCollection = makeAppleTrack({
+      artist: "Queen & David Bowie",
+      albumArtist: "David Bowie",
+      album: "Legacy",
+    });
+    expect(isMultiArtistAlbum(bowieCollection)).toBe(false);
+    expect(appleValues(bowieCollection, true, true).albumArtist).toBe("David Bowie");
+
+    const normal = makeAppleTrack({ artist: "Queen", albumArtist: "Queen" });
+    expect(isMultiArtistAlbum(normal)).toBe(false);
+    expect(isMultiArtistAlbum(makeAppleTrack({ albumArtist: null }))).toBe(false);
+  });
+
+  it("merges into existing values without wiping composer or lyrics", () => {
+    const current = { ...emptyTagValues(), composer: "Freddie", lyrics: "Existing lyrics" };
+    const merged = mergeAppleValues(current, {
+      title: "New",
+      album: "",
+      artist: undefined,
+    });
+    expect(merged.title).toBe("New");
+    expect(merged.composer).toBe("Freddie");
+    expect(merged.lyrics).toBe("Existing lyrics");
+  });
+});
+
+describe("path and thumbnail helpers", () => {
+  it("rewrites artwork thumbnails", () => {
+    expect(thumbnailUrl("https://x.test/a.jpg/100x100bb.jpg", 200)).toBe(
+      "https://x.test/a.jpg/200x200bb.jpg",
+    );
+    expect(thumbnailUrl("https://x.test/a.jpg/100x100bb.jpg")).toBe(
+      "https://x.test/a.jpg/200x200bb.jpg",
+    );
+  });
+
+  it("creates lrc and backup paths", () => {
+    expect(lrcPathFor("/music/song.mp3")).toBe("/music/song.lrc");
+    expect(lrcPathFor("/music/song")).toBe("/music/song.lrc");
+    expect(backupPathFor("/music/song.flac")).toBe("/music/song.flac.bak");
+  });
+
+  it("replaces only the file name part of a path", () => {
+    expect(pathWithFileName("/music/album/song.mp3", "New Name.mp3")).toBe(
+      "/music/album/New Name.mp3",
+    );
+    expect(pathWithFileName("C:\\Music\\song.mp3", "New.mp3")).toBe(
+      "C:\\Music\\New.mp3",
+    );
+    expect(pathWithFileName("song.mp3", "New.mp3")).toBe("New.mp3");
+  });
+});

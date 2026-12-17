@@ -1,0 +1,214 @@
+import { describe, expect, it } from "vitest";
+import {
+  analyzeAppleCandidates,
+  baseAlbumKey,
+  baseTitleForMatch,
+  groupAppleTracksByAlbum,
+  isCleanedTrack,
+  isDeluxeTrack,
+  isExplicitTrack,
+  isRelevantAppleTrack,
+  pickPreferredAppleTrack,
+  rankAppleTracks,
+  variantLabel,
+  versionPreferenceScore,
+} from "./matching";
+import { makeAppleTrack, makeSettings } from "./testFixtures";
+
+const settings = makeSettings();
+
+describe("base title and album normalization", () => {
+  it("strips qualifiers from song titles for matching", () => {
+    expect(baseTitleForMatch("Bohemian Rhapsody (Live in Budapest)")).toBe("bohemian rhapsody");
+    expect(baseTitleForMatch("Bohemian Rhapsody - Remastered 2011")).toBe("bohemian rhapsody");
+    expect(baseTitleForMatch("Bohemian Rhapsody")).toBe("bohemian rhapsody");
+  });
+
+  it("groups different editions of the same album", () => {
+    expect(baseAlbumKey("A Night At The Opera (Deluxe Edition)")).toBe("a night at the opera");
+    expect(baseAlbumKey("A Night At The Opera")).toBe("a night at the opera");
+    expect(baseAlbumKey("After Hours (Deluxe)")).toBe("after hours");
+    expect(baseAlbumKey("Bohemian Rhapsody - Single")).toBe("bohemian rhapsody");
+    expect(baseAlbumKey("The Platinum Collection")).not.toBe(baseAlbumKey("A Night At The Opera"));
+    expect(baseAlbumKey("Suicide Squad: The Album (Collector's Edition)")).toBe(
+      "suicide squad the album",
+    );
+  });
+});
+
+describe("relevance filtering", () => {
+  it("accepts the same title and artist", () => {
+    expect(isRelevantAppleTrack(makeAppleTrack(), "Bohemian Rhapsody", "Queen")).toBe(true);
+  });
+
+  it("handles leading The, featured artists and remaster tags", () => {
+    expect(
+      isRelevantAppleTrack(
+        makeAppleTrack({ artist: "Beatles", title: "Hey Jude" }),
+        "Hey Jude - Remastered 2009",
+        "The Beatles",
+      ),
+    ).toBe(true);
+    expect(
+      isRelevantAppleTrack(
+        makeAppleTrack({ artist: "The Weeknd & ROSALÍA", title: "Blinding Lights" }),
+        "Blinding Lights",
+        "The Weeknd",
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects different artists and live/remix variants for a plain title", () => {
+    expect(
+      isRelevantAppleTrack(
+        makeAppleTrack({ artist: "Panic! At The Disco", album: "Suicide Squad: The Album" }),
+        "Bohemian Rhapsody",
+        "Queen",
+      ),
+    ).toBe(false);
+    expect(
+      isRelevantAppleTrack(
+        makeAppleTrack({ title: "Bohemian Rhapsody (Live in Budapest)" }),
+        "Bohemian Rhapsody",
+        "Queen",
+      ),
+    ).toBe(false);
+    expect(
+      isRelevantAppleTrack(
+        makeAppleTrack({ title: "Blinding Lights (Remix)", artist: "The Weeknd & ROSALÍA" }),
+        "Blinding Lights",
+        "The Weeknd",
+      ),
+    ).toBe(false);
+  });
+
+  it("keeps a live version when the file metadata itself says live", () => {
+    expect(
+      isRelevantAppleTrack(
+        makeAppleTrack({ title: "Bohemian Rhapsody (Live at Wembley)" }),
+        "Bohemian Rhapsody (Live)",
+        "Queen",
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects unrelated titles", () => {
+    expect(isRelevantAppleTrack(makeAppleTrack({ title: "We Will Rock You" }), "Bohemian Rhapsody", "Queen")).toBe(
+      false,
+    );
+    expect(isRelevantAppleTrack(makeAppleTrack(), "", "Queen")).toBe(false);
+  });
+});
+
+describe("explicit and deluxe preferences", () => {
+  it("detects explicit, cleaned and deluxe tracks", () => {
+    expect(isExplicitTrack(makeAppleTrack({ explicit: "explicit" }))).toBe(true);
+    expect(isCleanedTrack(makeAppleTrack({ explicit: "cleaned" }))).toBe(true);
+    expect(isDeluxeTrack(makeAppleTrack({ album: "After Hours (Deluxe)" }))).toBe(true);
+    expect(isDeluxeTrack(makeAppleTrack({ album: "After Hours" }))).toBe(false);
+    expect(variantLabel(makeAppleTrack({ explicit: "explicit", album: "After Hours (Deluxe)" }))).toBe(
+      "Deluxe · Explicit",
+    );
+  });
+
+  it("prefers explicit and deluxe via settings", () => {
+    const standard = makeAppleTrack({ collectionId: 1, album: "After Hours", explicit: "notExplicit" });
+    const cleanDeluxe = makeAppleTrack({
+      collectionId: 2,
+      album: "After Hours (Deluxe)",
+      explicit: "cleaned",
+    });
+    const explicit = makeAppleTrack({ collectionId: 3, album: "After Hours", explicit: "explicit" });
+    const explicitDeluxe = makeAppleTrack({
+      collectionId: 4,
+      album: "After Hours (Deluxe)",
+      explicit: "explicit",
+    });
+    const on = makeSettings({ preferExplicit: true, preferDeluxe: true });
+    expect(versionPreferenceScore(explicitDeluxe, on)).toBeGreaterThan(
+      versionPreferenceScore(explicit, on),
+    );
+    expect(versionPreferenceScore(explicit, on)).toBeGreaterThan(
+      versionPreferenceScore(cleanDeluxe, on),
+    );
+    expect(pickPreferredAppleTrack([standard, cleanDeluxe, explicit, explicitDeluxe], on)).toBe(
+      explicitDeluxe,
+    );
+    const off = makeSettings({ preferExplicit: false, preferDeluxe: false });
+    expect(versionPreferenceScore(explicitDeluxe, off)).toBe(0);
+    expect(pickPreferredAppleTrack([standard, explicitDeluxe], off)).toBe(standard);
+  });
+
+  it("ranks explicit deluxe first in search results", () => {
+    const standard = makeAppleTrack({ collectionId: 1, album: "After Hours", explicit: "notExplicit" });
+    const explicitDeluxe = makeAppleTrack({
+      collectionId: 2,
+      album: "After Hours (Deluxe)",
+      explicit: "explicit",
+    });
+    const ranked = rankAppleTracks([standard, explicitDeluxe], "Blinding Lights", "The Weeknd", settings);
+    expect(ranked[0]).toBe(explicitDeluxe);
+  });
+});
+
+describe("album grouping and auto-match analysis", () => {
+  const albums = [
+    makeAppleTrack({ collectionId: 1, album: "A Night At The Opera", explicit: "notExplicit" }),
+    makeAppleTrack({
+      collectionId: 2,
+      album: "A Night At The Opera (Deluxe Edition)",
+      explicit: "explicit",
+    }),
+    makeAppleTrack({ collectionId: 3, album: "Greatest Hits" }),
+    makeAppleTrack({ collectionId: 4, album: "Bohemian Rhapsody (The Original Soundtrack)" }),
+  ];
+
+  it("groups editions of the same album and keeps distinct albums apart", () => {
+    const groups = groupAppleTracksByAlbum(albums, settings);
+    expect(groups).toHaveLength(3);
+    expect(groups[0].tracks).toHaveLength(2);
+    expect(groups[0].tracks[0].collectionId).toBe(2);
+  });
+
+  it("auto-selects the explicit deluxe when the song belongs to one album", () => {
+    const analysis = analyzeAppleCandidates(
+      albums.slice(0, 2),
+      "Bohemian Rhapsody",
+      "Queen",
+      settings,
+    );
+    expect(analysis.needsChoice).toBe(false);
+    expect(analysis.choice?.collectionId).toBe(2);
+  });
+
+  it("asks the user when the song appears on several albums", () => {
+    const analysis = analyzeAppleCandidates(albums, "Bohemian Rhapsody", "Queen", settings);
+    expect(analysis.needsChoice).toBe(true);
+    expect(analysis.choice).toBeNull();
+    expect(analysis.groups).toHaveLength(3);
+  });
+
+  it("ignores live versions and covers when analysing", () => {
+    const results = [
+      makeAppleTrack({ collectionId: 5, title: "Bohemian Rhapsody (Live Aid)", album: "Live Aid" }),
+      makeAppleTrack({ collectionId: 6, album: "A Night At The Opera" }),
+      makeAppleTrack({ collectionId: 7, artist: "Pentatonix", album: "PTX" }),
+    ];
+    const analysis = analyzeAppleCandidates(results, "Bohemian Rhapsody", "Queen", settings);
+    expect(analysis.relevant).toHaveLength(1);
+    expect(analysis.needsChoice).toBe(false);
+    expect(analysis.choice?.collectionId).toBe(6);
+  });
+
+  it("reports no match when nothing is relevant", () => {
+    const analysis = analyzeAppleCandidates(
+      [makeAppleTrack({ artist: "Someone Else", title: "Other Song" })],
+      "Bohemian Rhapsody",
+      "Queen",
+      settings,
+    );
+    expect(analysis.choice).toBeNull();
+    expect(analysis.needsChoice).toBe(false);
+    expect(analysis.relevant).toHaveLength(0);
+  });
+});

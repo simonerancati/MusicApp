@@ -1,0 +1,978 @@
+import { useEffect, useRef, useState } from "react";
+import type {
+  AppleTrack,
+  AppSettings,
+  BatchProgress,
+  FieldId,
+  SearchState,
+  TextFieldId,
+  TrackDraft,
+  TrackFileInfo,
+} from "./types";
+import { ALL_FIELD_IDS, normalizeFieldList } from "./lib/fields";
+import { loadSettings, saveSettings } from "./lib/settings";
+import { analyzeAppleCandidates } from "./lib/matching";
+import { appleValues, fileSearchQuery, mergeAppleValues } from "./lib/normalize";
+import {
+  buildTrackPlan,
+  createDraft,
+  markPlanTargetConflicts,
+  type TrackPlan,
+} from "./lib/planner";
+import {
+  applyTags,
+  errorMessage,
+  fetchArtwork,
+  fetchGeniusLyrics,
+  pickAudioFiles,
+  pickMusicFolders,
+  scanMusicFiles,
+  searchAppleMusic,
+} from "./lib/api";
+import { TrackSidebar } from "./components/TrackSidebar";
+import { TrackWorkspace } from "./components/TrackWorkspace";
+import { EmptyState } from "./components/EmptyState";
+import { SettingsPanel } from "./components/SettingsPanel";
+import { ConfirmDialog } from "./components/ConfirmDialog";
+import { AlbumChoiceModal } from "./components/AlbumChoiceModal";
+import {
+  CheckIcon,
+  CloseIcon,
+  FileIcon,
+  FolderIcon,
+  MusicNoteIcon,
+  SettingsIcon,
+  SpinnerIcon,
+} from "./components/Icons";
+
+type ToastKind = "success" | "error" | "info";
+
+interface ToastState {
+  kind: ToastKind;
+  message: string;
+}
+
+function emptySearchState(query = ""): SearchState {
+  return { query, results: [], loading: false, error: null, searched: false };
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+export default function App() {
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const settingsRef = useRef(settings);
+
+  const [tracks, setTracks] = useState<TrackFileInfo[]>([]);
+  const tracksRef = useRef<TrackFileInfo[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, TrackDraft>>({});
+  const draftsRef = useRef<Record<string, TrackDraft>>({});
+  const [searchStates, setSearchStates] = useState<Record<string, SearchState>>({});
+  const searchStatesRef = useRef<Record<string, SearchState>>({});
+  const searchRequestRef = useRef<Record<string, number>>({});
+  const lyricsRequestRef = useRef<Record<string, number>>({});
+
+  const [activePath, setActivePath] = useState<string | null>(null);
+  const activePathRef = useRef<string | null>(null);
+
+  const [showSettings, setShowSettings] = useState(false);
+  const [confirmState, setConfirmState] = useState<{
+    mode: "current" | "all";
+    plans: TrackPlan[];
+  } | null>(null);
+  const [choiceQueue, setChoiceQueue] = useState<string[]>([]);
+  const choiceQueueRef = useRef<string[]>([]);
+
+  const [busy, setBusy] = useState<BatchProgress | null>(null);
+  const busyRef = useRef(false);
+  const cancelBatchRef = useRef(false);
+
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current != null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showToast = (message: string, kind: ToastKind = "info") => {
+    setToast({ kind, message });
+    if (toastTimerRef.current != null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 5200);
+  };
+
+  const updateBusy = (next: BatchProgress | null) => {
+    busyRef.current = next != null;
+    setBusy(next);
+  };
+
+  const bumpProgress = (current: number) => {
+    setBusy((previous) => (previous ? { ...previous, current } : previous));
+  };
+
+  const updateTracks = (updater: (previous: TrackFileInfo[]) => TrackFileInfo[]) => {
+    const next = updater(tracksRef.current);
+    tracksRef.current = next;
+    setTracks(next);
+  };
+
+  const getDraft = (track: TrackFileInfo): TrackDraft => {
+    const existing = draftsRef.current[track.path];
+    if (existing) {
+      return existing;
+    }
+    const created = createDraft(track, settingsRef.current);
+    draftsRef.current = { ...draftsRef.current, [track.path]: created };
+    setDrafts(draftsRef.current);
+    return created;
+  };
+
+  const patchDraft = (
+    path: string,
+    patch: Partial<TrackDraft> | ((draft: TrackDraft) => TrackDraft),
+  ) => {
+    const current = draftsRef.current[path];
+    if (!current) {
+      return;
+    }
+    const updated = typeof patch === "function" ? patch(current) : { ...current, ...patch };
+    draftsRef.current = { ...draftsRef.current, [path]: updated };
+    setDrafts(draftsRef.current);
+  };
+
+  const setSearchFor = (path: string, state: SearchState) => {
+    searchStatesRef.current = { ...searchStatesRef.current, [path]: state };
+    setSearchStates(searchStatesRef.current);
+  };
+
+  const nextRequestId = (
+    store: { current: Record<string, number> },
+    path: string,
+  ): number => {
+    const next = (store.current[path] ?? 0) + 1;
+    store.current[path] = next;
+    return next;
+  };
+
+  const runSearch = async (path: string, query: string) => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      const previous = searchStatesRef.current[path];
+      setSearchFor(path, {
+        ...(previous ?? emptySearchState(query)),
+        query,
+        loading: false,
+        error: "Inserisci titolo o artista per cercare.",
+        searched: false,
+      });
+      return;
+    }
+    const requestId = nextRequestId(searchRequestRef, path);
+    const previous = searchStatesRef.current[path];
+    setSearchFor(path, {
+      query,
+      results: previous?.results ?? [],
+      loading: true,
+      error: null,
+      searched: true,
+    });
+    try {
+      const cfg = settingsRef.current;
+      const results = await searchAppleMusic(trimmed, cfg.country, cfg.searchLimit);
+      if (searchRequestRef.current[path] !== requestId) {
+        return;
+      }
+      const current = searchStatesRef.current[path];
+      if (!current || current.query !== query || !current.loading) {
+        return;
+      }
+      setSearchFor(path, { ...current, results, loading: false, error: null, searched: true });
+    } catch (error) {
+      if (searchRequestRef.current[path] !== requestId) {
+        return;
+      }
+      const current = searchStatesRef.current[path];
+      if (!current || current.query !== query || !current.loading) {
+        return;
+      }
+      setSearchFor(path, {
+        ...current,
+        results: [],
+        loading: false,
+        error: errorMessage(error),
+        searched: true,
+      });
+    }
+  };
+
+  const focusTrack = (path: string, options?: { autoSearch?: boolean }) => {
+    const track = tracksRef.current.find((candidate) => candidate.path === path);
+    if (!track) {
+      return;
+    }
+    activePathRef.current = path;
+    setActivePath(path);
+    getDraft(track);
+    const existingSearch = searchStatesRef.current[path];
+    if (!existingSearch) {
+      const query = fileSearchQuery(track);
+      setSearchFor(path, emptySearchState(query));
+      if (options?.autoSearch !== false && settingsRef.current.autoSearchOnSelect && query) {
+        void runSearch(path, query);
+      }
+    }
+  };
+
+  const openChoiceQueue = (paths: string[]) => {
+    choiceQueueRef.current = paths;
+    setChoiceQueue(paths);
+    if (paths.length > 0) {
+      focusTrack(paths[0], { autoSearch: false });
+    }
+  };
+
+  const popChoice = (path: string) => {
+    if (choiceQueueRef.current[0] !== path) {
+      return;
+    }
+    const nextQueue = choiceQueueRef.current.slice(1);
+    choiceQueueRef.current = nextQueue;
+    setChoiceQueue(nextQueue);
+    if (nextQueue.length > 0) {
+      focusTrack(nextQueue[0], { autoSearch: false });
+    }
+  };
+
+  const fillFromApple = async (path: string, appleTrack: AppleTrack): Promise<void> => {
+    const track = tracksRef.current.find((candidate) => candidate.path === path);
+    if (!track) {
+      return;
+    }
+    const current = getDraft(track);
+    const cfg = settingsRef.current;
+    const mergedValues = mergeAppleValues(
+      current.values,
+      appleValues(
+        appleTrack,
+        cfg.stripSingleSuffix,
+        cfg.useVariousArtistsForMultiArtistAlbums,
+      ),
+    );
+    const token = cfg.geniusToken.trim();
+    const shouldFetchLyrics = cfg.autoFetchLyrics;
+    const lyricsRequestId = nextRequestId(lyricsRequestRef, path);
+
+    patchDraft(path, {
+      values: mergedValues,
+      selectedApple: appleTrack,
+      artwork: null,
+      artworkLoading: true,
+      artworkError: null,
+      lyricsSource: null,
+      lyricsError: null,
+      lyricsLoading: shouldFetchLyrics,
+      autoMatchError: null,
+      albumCandidates: [],
+    });
+
+    const artworkPromise = fetchArtwork(appleTrack.artworkUrl, cfg.artworkSize)
+      .then((payload) => {
+        const draft = draftsRef.current[path];
+        if (draft && draft.selectedApple === appleTrack) {
+          patchDraft(path, { artwork: payload, artworkLoading: false, artworkError: null });
+        }
+      })
+      .catch((error) => {
+        const draft = draftsRef.current[path];
+        if (draft && draft.selectedApple === appleTrack) {
+          patchDraft(path, {
+            artwork: null,
+            artworkLoading: false,
+            artworkError: errorMessage(error),
+          });
+        }
+      });
+
+    let lyricsPromise: Promise<void> = Promise.resolve();
+    if (shouldFetchLyrics) {
+      lyricsPromise = fetchGeniusLyrics(mergedValues.title, mergedValues.artist, token)
+        .then((result) => {
+          if (lyricsRequestRef.current[path] !== lyricsRequestId) {
+            return;
+          }
+          const draft = draftsRef.current[path];
+          if (draft && draft.selectedApple === appleTrack) {
+            patchDraft(path, {
+              values: { ...draft.values, lyrics: result.lyrics },
+              lyricsSource: result,
+              lyricsLoading: false,
+              lyricsError: null,
+            });
+          }
+        })
+        .catch((error) => {
+          if (lyricsRequestRef.current[path] !== lyricsRequestId) {
+            return;
+          }
+          const draft = draftsRef.current[path];
+          if (draft && draft.selectedApple === appleTrack) {
+            patchDraft(path, {
+              lyricsLoading: false,
+              lyricsError: errorMessage(error),
+            });
+          }
+        });
+    }
+
+    await Promise.all([artworkPromise, lyricsPromise]);
+  };
+
+  const fetchLyricsManually = async (path: string) => {
+    const track = tracksRef.current.find((candidate) => candidate.path === path);
+    if (!track) {
+      return;
+    }
+    const draft = getDraft(track);
+    const cfg = settingsRef.current;
+    const token = cfg.geniusToken.trim();
+    const title = draft.values.title.trim();
+    const artist = draft.values.artist.trim();
+    if (!title && !artist) {
+      patchDraft(path, {
+        lyricsError: "Titolo e artista sono vuoti: inseriscili o scegli un match Apple Music.",
+      });
+      return;
+    }
+    const requestId = nextRequestId(lyricsRequestRef, path);
+    patchDraft(path, { lyricsLoading: true, lyricsError: null });
+    try {
+      const result = await fetchGeniusLyrics(title, artist, token);
+      if (lyricsRequestRef.current[path] !== requestId) {
+        return;
+      }
+      const current = draftsRef.current[path];
+      if (!current) {
+        return;
+      }
+      if (current.values.title.trim() !== title || current.values.artist.trim() !== artist) {
+        patchDraft(path, { lyricsLoading: false });
+        return;
+      }
+      patchDraft(path, {
+        values: { ...current.values, lyrics: result.lyrics },
+        lyricsSource: result,
+        lyricsLoading: false,
+        lyricsError: null,
+      });
+    } catch (error) {
+      if (lyricsRequestRef.current[path] !== requestId) {
+        return;
+      }
+      const current = draftsRef.current[path];
+      if (!current) {
+        return;
+      }
+      if (current.values.title.trim() === title && current.values.artist.trim() === artist) {
+        patchDraft(path, { lyricsLoading: false, lyricsError: errorMessage(error) });
+      } else {
+        patchDraft(path, { lyricsLoading: false });
+      }
+    }
+  };
+
+  const reloadArtwork = async (path: string) => {
+    const track = tracksRef.current.find((candidate) => candidate.path === path);
+    if (!track) {
+      return;
+    }
+    const draft = getDraft(track);
+    const appleTrack = draft.selectedApple;
+    if (!appleTrack) {
+      return;
+    }
+    patchDraft(path, { artworkLoading: true, artworkError: null });
+    try {
+      const payload = await fetchArtwork(appleTrack.artworkUrl, settingsRef.current.artworkSize);
+      const current = draftsRef.current[path];
+      if (current && current.selectedApple === appleTrack) {
+        patchDraft(path, { artwork: payload, artworkLoading: false, artworkError: null });
+      }
+    } catch (error) {
+      const current = draftsRef.current[path];
+      if (current && current.selectedApple === appleTrack) {
+        patchDraft(path, {
+          artwork: null,
+          artworkLoading: false,
+          artworkError: errorMessage(error),
+        });
+      }
+    }
+  };
+
+  const analyseAndApply = async (
+    path: string,
+    track: TrackFileInfo,
+    results: AppleTrack[],
+  ): Promise<"matched" | "choice" | "none"> => {
+    const title = track.tags.title?.trim() ?? "";
+    const artist = track.tags.artist?.trim() ?? "";
+    const analysis = analyzeAppleCandidates(results, title, artist, settingsRef.current);
+    if (analysis.needsChoice) {
+      patchDraft(path, {
+        albumCandidates: analysis.relevant,
+        selectedApple: null,
+        autoMatchError: null,
+      });
+      return "choice";
+    }
+    if (analysis.choice) {
+      await fillFromApple(path, analysis.choice);
+      return "matched";
+    }
+    patchDraft(path, {
+      albumCandidates: [],
+      autoMatchError: "Nessun risultato Apple Music pertinente per questo brano.",
+    });
+    return "none";
+  };
+
+  const autoMatchTracks = async (paths: string[], label: string) => {
+    if (busyRef.current || paths.length === 0) {
+      return;
+    }
+    cancelBatchRef.current = false;
+    updateBusy({ label, current: 0, total: paths.length, cancelable: true });
+    const ambiguous: string[] = [];
+    let matched = 0;
+    let failed = 0;
+    let cancelled = false;
+
+    for (let index = 0; index < paths.length; index++) {
+      if (cancelBatchRef.current) {
+        cancelled = true;
+        break;
+      }
+      const path = paths[index];
+      const track = tracksRef.current.find((candidate) => candidate.path === path);
+      if (!track) {
+        bumpProgress(index + 1);
+        continue;
+      }
+      getDraft(track);
+      const title = track.tags.title?.trim() ?? "";
+      const query = fileSearchQuery(track);
+      patchDraft(path, { autoMatchError: null });
+      if (!title) {
+        patchDraft(path, {
+          autoMatchError:
+            "Il file non contiene il titolo nei metadati: impossibile cercare automaticamente.",
+        });
+        setSearchFor(path, emptySearchState(query));
+        failed += 1;
+        bumpProgress(index + 1);
+        continue;
+      }
+
+      setSearchFor(path, {
+        query,
+        results: [],
+        loading: true,
+        error: null,
+        searched: true,
+      });
+
+      try {
+        const cfg = settingsRef.current;
+        const results = await searchAppleMusic(query, cfg.country, cfg.searchLimit);
+        const currentSearch = searchStatesRef.current[path];
+        if (currentSearch && currentSearch.query === query) {
+          setSearchFor(path, { query, results, loading: false, error: null, searched: true });
+        }
+        const outcome = await analyseAndApply(path, track, results);
+        if (outcome === "matched") {
+          matched += 1;
+        } else if (outcome === "choice") {
+          ambiguous.push(path);
+        } else {
+          failed += 1;
+        }
+      } catch (error) {
+        const message = errorMessage(error);
+        setSearchFor(path, {
+          query,
+          results: [],
+          loading: false,
+          error: message,
+          searched: true,
+        });
+        patchDraft(path, { autoMatchError: message });
+        failed += 1;
+      }
+
+      bumpProgress(index + 1);
+      if (index < paths.length - 1 && !cancelBatchRef.current) {
+        await delay(180);
+      }
+    }
+
+    updateBusy(null);
+
+    if (ambiguous.length > 0) {
+      openChoiceQueue(ambiguous);
+    }
+
+    if (cancelled) {
+      showToast("Auto-match interrotto.", "info");
+    } else if (paths.length > 1) {
+      const parts = [`${matched} abbinati`];
+      if (ambiguous.length > 0) {
+        parts.push(`${ambiguous.length} da scegliere`);
+      }
+      if (failed > 0) {
+        parts.push(`${failed} senza match`);
+      }
+      showToast(
+        `Auto-match completato: ${parts.join(", ")}.`,
+        failed > 0 && matched === 0 && ambiguous.length === 0 ? "error" : "success",
+      );
+    } else if (matched === 1) {
+      showToast("Match Apple Music applicato.", "success");
+    } else if (ambiguous.length === 0 && failed === 1) {
+      const message = draftsRef.current[paths[0]]?.autoMatchError;
+      showToast(message ?? "Nessun match automatico trovato.", "error");
+    }
+  };
+
+  const handleImport = async (kind: "files" | "folders") => {
+    if (busyRef.current) {
+      return;
+    }
+    try {
+      const paths = kind === "files" ? await pickAudioFiles() : await pickMusicFolders();
+      if (paths.length === 0) {
+        return;
+      }
+      updateBusy({ label: "Scansione file audio…", current: 0, total: 0, cancelable: false });
+      const scanned = await scanMusicFiles(paths, settingsRef.current.recursiveScan);
+      updateBusy(null);
+      if (scanned.length === 0) {
+        showToast("Nessun file MP3 o FLAC trovato nei percorsi selezionati.", "info");
+        return;
+      }
+      const existing = new Map(tracksRef.current.map((track) => [track.path, track]));
+      let added = 0;
+      for (const track of scanned) {
+        if (!existing.has(track.path)) {
+          added += 1;
+        }
+        existing.set(track.path, track);
+      }
+      const merged = Array.from(existing.values());
+      updateTracks(() => merged);
+      const updatedExisting = scanned.length - added;
+      showToast(
+        updatedExisting > 0
+          ? `${added} nuovi file, ${updatedExisting} già presenti aggiornati.`
+          : `${scanned.length} ${scanned.length === 1 ? "file pronto" : "file pronti"}.`,
+        "success",
+      );
+      const currentActive = activePathRef.current;
+      if (!currentActive || !merged.some((track) => track.path === currentActive)) {
+        focusTrack(scanned[0].path);
+      }
+    } catch (error) {
+      updateBusy(null);
+      showToast(errorMessage(error), "error");
+    }
+  };
+
+  const handleSaveSettings = (next: AppSettings) => {
+    const clean = saveSettings(next);
+    settingsRef.current = clean;
+    setSettings(clean);
+    setShowSettings(false);
+    showToast("Impostazioni salvate.", "success");
+  };
+
+  const handleChangeValue = (path: string, field: TextFieldId, value: string) => {
+    patchDraft(path, (draft) => ({
+      ...draft,
+      values: { ...draft.values, [field]: value },
+    }));
+  };
+
+  const handleToggleField = (path: string, field: FieldId) => {
+    patchDraft(path, (draft) => ({
+      ...draft,
+      selectedFields: draft.selectedFields.includes(field)
+        ? draft.selectedFields.filter((id) => id !== field)
+        : normalizeFieldList([...draft.selectedFields, field]),
+    }));
+  };
+
+  const handleSelectAllFields = (path: string) => {
+    patchDraft(path, { selectedFields: [...ALL_FIELD_IDS] });
+  };
+
+  const handleQueryChange = (path: string, query: string) => {
+    const current = searchStatesRef.current[path];
+    if (!current) {
+      setSearchFor(path, emptySearchState(query));
+      return;
+    }
+    if (current.query !== query) {
+      nextRequestId(searchRequestRef, path);
+    }
+    setSearchFor(path, {
+      ...current,
+      query,
+      loading: current.query === query ? current.loading : false,
+    });
+  };
+
+  const handleSearch = (path: string) => {
+    patchDraft(path, { autoMatchError: null });
+    const state = searchStatesRef.current[path];
+    void runSearch(path, state?.query ?? "");
+  };
+
+  const handleOpenConfirmCurrent = () => {
+    const path = activePathRef.current;
+    if (!path) {
+      return;
+    }
+    const track = tracksRef.current.find((candidate) => candidate.path === path);
+    if (!track) {
+      return;
+    }
+    const plan = buildTrackPlan(track, getDraft(track), settingsRef.current);
+    setConfirmState({ mode: "current", plans: markPlanTargetConflicts([plan]) });
+  };
+
+  const handleOpenConfirmAll = () => {
+    if (tracksRef.current.length === 0) {
+      return;
+    }
+    const cfg = settingsRef.current;
+    const plans = markPlanTargetConflicts(
+      tracksRef.current.map((track) => buildTrackPlan(track, getDraft(track), cfg)),
+    );
+    setConfirmState({ mode: "all", plans });
+  };
+
+  const handleConfirmApply = async (plans: TrackPlan[]) => {
+    setConfirmState(null);
+    if (plans.length === 0) {
+      return;
+    }
+    cancelBatchRef.current = false;
+    updateBusy({ label: "Scrittura tag…", current: 0, total: plans.length, cancelable: false });
+    let applied = 0;
+    const failures: string[] = [];
+
+    for (let index = 0; index < plans.length; index++) {
+      const plan = plans[index];
+      try {
+        const result = await applyTags(plan.request);
+        const oldPath = plan.path;
+        const newPath = result.track.path;
+        applied += 1;
+        updateTracks((previous) =>
+          previous.map((track) => (track.path === oldPath ? result.track : track)),
+        );
+        const cfg = settingsRef.current;
+        const previousDraft = draftsRef.current[oldPath];
+        const freshDraft = createDraft(result.track, cfg);
+        if (previousDraft) {
+          // Keep the user's per-track choices and fetched assets consistent with
+          // what was just written so a second apply does not fail on artwork.
+          freshDraft.selectedFields = previousDraft.selectedFields;
+          freshDraft.selectedApple = previousDraft.selectedApple;
+          freshDraft.lyricsSource = previousDraft.lyricsSource;
+          freshDraft.artwork = plan.request.artworkDataUrl ? previousDraft.artwork : null;
+        }
+        // Keep sidecar-only lyrics visible in the editor after applying.
+        if (!plan.request.fields.includes("lyrics") && plan.request.sidecarLyrics) {
+          freshDraft.values.lyrics = plan.request.values.lyrics;
+        }
+        // Invalidate responses still in flight for the pre-apply path/draft.
+        nextRequestId(searchRequestRef, oldPath);
+        nextRequestId(lyricsRequestRef, oldPath);
+        nextRequestId(searchRequestRef, newPath);
+        nextRequestId(lyricsRequestRef, newPath);
+
+        const nextDrafts = { ...draftsRef.current };
+        if (oldPath !== newPath) {
+          delete nextDrafts[oldPath];
+        }
+        nextDrafts[newPath] = freshDraft;
+        draftsRef.current = nextDrafts;
+        setDrafts(nextDrafts);
+
+        if (oldPath !== newPath) {
+          const nextSearchStates = { ...searchStatesRef.current };
+          delete nextSearchStates[oldPath];
+          nextSearchStates[newPath] = emptySearchState(fileSearchQuery(result.track));
+          searchStatesRef.current = nextSearchStates;
+          setSearchStates(nextSearchStates);
+
+          if (activePathRef.current === oldPath) {
+            activePathRef.current = newPath;
+            setActivePath(newPath);
+          }
+          if (choiceQueueRef.current.includes(oldPath)) {
+            const nextQueue = choiceQueueRef.current.map((queued) =>
+              queued === oldPath ? newPath : queued,
+            );
+            choiceQueueRef.current = nextQueue;
+            setChoiceQueue(nextQueue);
+          }
+        } else {
+          setSearchFor(newPath, emptySearchState(fileSearchQuery(result.track)));
+        }
+      } catch (error) {
+        failures.push(`${plan.fileName}: ${errorMessage(error)}`);
+      }
+      bumpProgress(index + 1);
+    }
+
+    updateBusy(null);
+
+    if (failures.length === 0) {
+      showToast(
+        applied === 1 ? "Tag scritti con successo." : `${applied} file aggiornati con successo.`,
+        "success",
+      );
+    } else if (applied === 0) {
+      showToast(`Nessun file aggiornato. ${failures[0]}`, "error");
+    } else {
+      showToast(
+        `${applied} file aggiornati, ${failures.length} non riusciti. ${failures[0]}`,
+        "error",
+      );
+    }
+  };
+
+  const handleChooseAlbum = (path: string, appleTrack: AppleTrack) => {
+    popChoice(path);
+    void fillFromApple(path, appleTrack);
+  };
+
+  const handleAutoMatchCurrent = () => {
+    const path = activePathRef.current;
+    if (path) {
+      void autoMatchTracks([path], "Match automatico…");
+    }
+  };
+
+  const handleAutoMatchAll = () => {
+    const paths = tracksRef.current.map((track) => track.path);
+    if (paths.length > 0) {
+      void autoMatchTracks(paths, "Auto-match di tutti i brani…");
+    }
+  };
+
+  const activeTrack = activePath
+    ? (tracks.find((track) => track.path === activePath) ?? null)
+    : null;
+  const activeDraft = activeTrack
+    ? (drafts[activeTrack.path] ?? createDraft(activeTrack, settings))
+    : null;
+  const activeSearch = activeTrack
+    ? (searchStates[activeTrack.path] ?? emptySearchState(fileSearchQuery(activeTrack)))
+    : null;
+
+  const choicePath = choiceQueue[0] ?? null;
+  const choiceTrack = choicePath
+    ? (tracks.find((track) => track.path === choicePath) ?? null)
+    : null;
+  const choiceDraft = choicePath
+    ? (drafts[choicePath] ?? (choiceTrack ? createDraft(choiceTrack, settings) : null))
+    : null;
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark">
+            <MusicNoteIcon size={21} />
+          </div>
+          <div>
+            <div className="brand-name">MusicApp</div>
+            <div className="brand-sub">Apple Music · Genius</div>
+          </div>
+        </div>
+        <div className="spacer" />
+        <div className="topbar-actions">
+          <button
+            type="button"
+            className="btn btn-secondary btn-small"
+            onClick={() => void handleImport("files")}
+            disabled={busy != null}
+          >
+            <FileIcon size={15} />
+            Importa file
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-small"
+            onClick={() => void handleImport("folders")}
+            disabled={busy != null}
+          >
+            <FolderIcon size={15} />
+            Importa cartella
+          </button>
+          <span className="topbar-divider" />
+          <button
+            type="button"
+            className="btn btn-secondary btn-small btn-apply-all"
+            onClick={handleOpenConfirmAll}
+            disabled={tracks.length === 0 || busy != null}
+          >
+            <CheckIcon size={15} />
+            Applica tutti{tracks.length > 0 ? ` (${tracks.length})` : ""}
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setShowSettings(true)}
+            aria-label="Impostazioni"
+            title="Impostazioni"
+          >
+            <SettingsIcon size={19} />
+          </button>
+        </div>
+      </header>
+
+      <div className="app-body">
+        <TrackSidebar
+          tracks={tracks}
+          activePath={activePath}
+          drafts={drafts}
+          busy={busy}
+          onSelect={(path) => focusTrack(path)}
+          onAutoMatchAll={handleAutoMatchAll}
+        />
+
+        <main className="main">
+          {activeTrack && activeDraft && activeSearch ? (
+            <TrackWorkspace
+              track={activeTrack}
+              draft={activeDraft}
+              search={activeSearch}
+              settings={settings}
+              busy={busy}
+              onChangeValue={(field, value) => handleChangeValue(activeTrack.path, field, value)}
+              onToggleField={(field) => handleToggleField(activeTrack.path, field)}
+              onSelectAllFields={() => handleSelectAllFields(activeTrack.path)}
+              onClearFields={() => patchDraft(activeTrack.path, { selectedFields: [] })}
+              onQueryChange={(query) => handleQueryChange(activeTrack.path, query)}
+              onSearch={() => handleSearch(activeTrack.path)}
+              onSelectApple={(appleTrack) => void fillFromApple(activeTrack.path, appleTrack)}
+              onAutoMatch={handleAutoMatchCurrent}
+              onOpenConfirm={handleOpenConfirmCurrent}
+              onReloadArtwork={() => void reloadArtwork(activeTrack.path)}
+              onFetchLyrics={() => void fetchLyricsManually(activeTrack.path)}
+              onOpenSettings={() => setShowSettings(true)}
+              onOpenAlbumChoice={() => openChoiceQueue([activeTrack.path])}
+            />
+          ) : (
+            <EmptyState
+              onImportFiles={() => void handleImport("files")}
+              onImportFolders={() => void handleImport("folders")}
+              disabled={busy != null}
+            />
+          )}
+        </main>
+      </div>
+
+      {busy && (
+        <div className="busy-card" role="status" aria-live="polite">
+          <div className="busy-row">
+            <SpinnerIcon size={18} />
+            <div className="busy-text">
+              <strong>{busy.label}</strong>
+              {busy.total > 0 && (
+                <span>
+                  {busy.current} / {busy.total}
+                </span>
+              )}
+            </div>
+            {busy.cancelable && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                onClick={() => {
+                  cancelBatchRef.current = true;
+                }}
+              >
+                Annulla
+              </button>
+            )}
+          </div>
+          <div className={`progress ${busy.total === 0 ? "is-indeterminate" : ""}`}>
+            <div
+              className="progress-bar"
+              style={
+                busy.total > 0
+                  ? { width: `${Math.round((busy.current / busy.total) * 100)}%` }
+                  : undefined
+              }
+            />
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div className={`toast toast-${toast.kind}`} role="status">
+          <span>{toast.message}</span>
+          <button type="button" onClick={() => setToast(null)} aria-label="Chiudi notifica">
+            <CloseIcon size={14} />
+          </button>
+        </div>
+      )}
+
+      {showSettings && (
+        <SettingsPanel
+          settings={settings}
+          onSave={handleSaveSettings}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {confirmState && (
+        <ConfirmDialog
+          plans={confirmState.plans}
+          mode={confirmState.mode}
+          settings={settings}
+          onConfirm={(plans) => void handleConfirmApply(plans)}
+          onClose={() => setConfirmState(null)}
+        />
+      )}
+
+      {choiceTrack && choiceDraft && choiceDraft.albumCandidates.length > 0 && (
+        <AlbumChoiceModal
+          key={choiceTrack.path}
+          fileName={choiceTrack.fileName}
+          songTitle={choiceTrack.tags.title?.trim() || choiceDraft.values.title}
+          songArtist={choiceTrack.tags.artist?.trim() || choiceDraft.values.artist}
+          candidates={choiceDraft.albumCandidates}
+          settings={settings}
+          remaining={choiceQueue.length}
+          onChoose={(appleTrack) => handleChooseAlbum(choiceTrack.path, appleTrack)}
+          onSkip={() => popChoice(choiceTrack.path)}
+          onCloseAll={() => {
+            choiceQueueRef.current = [];
+            setChoiceQueue([]);
+          }}
+        />
+      )}
+    </div>
+  );
+}

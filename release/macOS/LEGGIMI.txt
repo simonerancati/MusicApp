@@ -1,0 +1,26 @@
+MusicApp 0.1.0 - macOS (universale: Apple Silicon + Intel, macOS 11 o successivo)
+
+Contenuto
+- MusicApp.app: applicazione pronta all'uso (trascinala in Applicazioni)
+- MusicApp-0.1.0-macos-universal.zip: stessa app compressa per la distribuzione
+
+Primo avvio
+L'app è firmata ad-hoc (non notarizzata con un certificato Apple Developer ID).
+Se macOS blocca il primo avvio perché il file proviene da Internet:
+1. fai clic destro su MusicApp.app e scegli "Apri" (poi conferma "Apri");
+   oppure, se non compare l'opzione, vai in Impostazioni di Sistema > Privacy e
+   sicurezza e scegli "Apri comunque";
+2. in alternativa, da Terminale:
+   xattr -dr com.apple.quarantine /Applications/MusicApp.app
+
+Configurazione
+- Apri Impostazioni (ingranaggio in alto a destra) per personalizzare:
+  - Apple Music: paese store, preferenze Explicit/Deluxe, rimozione "- Single"
+    e opzione "Various Artists" per gli album con più artisti;
+  - tag da compilare, rimozione dei tag non selezionati, backup .bak e copia
+    automatica nel tag ID3v1 (tag 1) dei file MP3;
+  - rinomina automatica dei file dopo la scrittura dei tag, con modello
+    personalizzabile (default: {artist} - {album} - {title});
+  - testi: il token API Genius è opzionale (senza token viene usata la ricerca
+    pubblica di Genius.com) e la destinazione del testo (incorporato, file .lrc
+    o entrambi).
