@@ -27,6 +27,8 @@ export interface TrackFileInfo {
   error: string | null;
 }
 
+export type MetadataProvider = "apple" | "deezer";
+
 export interface AppleTrack {
   trackId: number | null;
   collectionId: number | null;
@@ -129,6 +131,7 @@ export interface ApplyResult {
 export type LyricsStorage = "embedded" | "sidecar" | "both";
 
 export interface AppSettings {
+  metadataProvider: MetadataProvider;
   country: string;
   searchLimit: number;
   fields: FieldId[];

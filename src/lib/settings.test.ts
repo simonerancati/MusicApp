@@ -20,6 +20,7 @@ function memoryStorage() {
 
 describe("settings", () => {
   it("has sane defaults", () => {
+    expect(DEFAULT_SETTINGS.metadataProvider).toBe("apple");
     expect(DEFAULT_SETTINGS.country).toBe("IT");
     expect(DEFAULT_SETTINGS.artworkSize).toBe(1500);
     expect(DEFAULT_SETTINGS.removeUnselectedTags).toBe(true);
@@ -35,6 +36,7 @@ describe("settings", () => {
 
   it("sanitizes arbitrary input", () => {
     const clean = sanitizeSettings({
+      metadataProvider: "deezer",
       country: "us",
       searchLimit: 999,
       artworkSize: 10,
@@ -49,6 +51,7 @@ describe("settings", () => {
       renameTemplate: "  {title}\u0000 - {artist}  ",
       writeId3v1: false,
     });
+    expect(clean.metadataProvider).toBe("deezer");
     expect(clean.country).toBe("US");
     expect(clean.searchLimit).toBe(50);
     expect(clean.artworkSize).toBe(500);
@@ -79,6 +82,12 @@ describe("settings", () => {
     expect(clean.fields).toEqual([]);
   });
 
+  it("defaults the metadata provider to Apple Music for older or invalid settings", () => {
+    expect(sanitizeSettings({}).metadataProvider).toBe("apple");
+    expect(sanitizeSettings({ metadataProvider: "spotify" }).metadataProvider).toBe("apple");
+    expect(sanitizeSettings({ metadataProvider: "deezer" }).metadataProvider).toBe("deezer");
+  });
+
   it("returns defaults when nothing is stored or JSON is corrupted", () => {
     const storage = memoryStorage();
     expect(loadSettings(storage)).toEqual(DEFAULT_SETTINGS);
@@ -92,6 +101,7 @@ describe("settings", () => {
     const saved = saveSettings(
       {
         ...DEFAULT_SETTINGS,
+        metadataProvider: "deezer",
         country: "gb",
         searchLimit: 5,
         fields: ["artist", "title"],
@@ -103,6 +113,7 @@ describe("settings", () => {
       },
       storage,
     );
+    expect(saved.metadataProvider).toBe("deezer");
     expect(saved.country).toBe("GB");
     expect(saved.fields).toEqual(["title", "artist"]);
     expect(saved.lyricsStorage).toBe("both");

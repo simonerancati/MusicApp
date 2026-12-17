@@ -1,4 +1,4 @@
-use crate::models::AppleTrack;
+use crate::models::MetadataTrack;
 use reqwest::Client;
 use serde::Deserialize;
 
@@ -40,7 +40,7 @@ struct RawTrack {
 }
 
 impl RawTrack {
-    fn into_track(self) -> Option<AppleTrack> {
+    fn into_track(self) -> Option<MetadataTrack> {
         let wrapper_type = self.wrapper_type.as_deref();
         if wrapper_type.is_some_and(|kind| kind != "track") {
             return None;
@@ -68,10 +68,13 @@ impl RawTrack {
             .filter(|date| !date.is_empty());
         let year = release_date.as_ref().and_then(|date| {
             let candidate: String = date.chars().take(4).collect();
-            candidate.chars().all(|c| c.is_ascii_digit()).then_some(candidate)
+            candidate
+                .chars()
+                .all(|c| c.is_ascii_digit())
+                .then_some(candidate)
         });
 
-        Some(AppleTrack {
+        Some(MetadataTrack {
             track_id: self.track_id,
             collection_id: self.collection_id,
             title,
@@ -115,7 +118,7 @@ pub async fn search_apple_music(
     query: &str,
     country: &str,
     limit: u32,
-) -> Result<Vec<AppleTrack>, String> {
+) -> Result<Vec<MetadataTrack>, String> {
     let query = query.trim();
     if query.is_empty() {
         return Err("Inserisci un titolo o un artista da cercare.".to_string());
@@ -199,7 +202,8 @@ mod tests {
 
     #[test]
     fn rewrites_itunes_artwork_to_requested_square() {
-        let input = "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/15/c7/55/cover.jpg/100x100bb.jpg";
+        let input =
+            "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/15/c7/55/cover.jpg/100x100bb.jpg";
         assert_eq!(
             artwork_url_for(input, 1500),
             "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/15/c7/55/cover.jpg/1500x1500bb.jpg"

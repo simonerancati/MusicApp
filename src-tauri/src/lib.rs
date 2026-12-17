@@ -1,8 +1,10 @@
 mod apple;
 mod artwork;
 mod commands;
+mod deezer;
 mod genius;
 mod models;
+mod providers;
 mod tags;
 
 use commands::ApiClient;
@@ -24,6 +26,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::scan_music_files,
             commands::read_track,
+            commands::search_metadata,
             commands::search_apple_music,
             commands::fetch_artwork,
             commands::fetch_genius_lyrics,

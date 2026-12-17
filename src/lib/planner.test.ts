@@ -208,6 +208,27 @@ describe("buildTrackPlan artwork", () => {
     );
   });
 
+  it("does not list artwork as a change when MIME and byte size match the existing tag", () => {
+    const track = makeFileInfo({
+      title: "Song",
+      hasArtwork: true,
+      artworkMime: "image/jpeg",
+      artworkBytes: 3,
+    });
+    const draft = draftFor(track);
+    draft.selectedFields = ["artwork"];
+    draft.artwork = {
+      dataUrl: "data:image/jpeg;base64,AAAA",
+      mime: "image/jpeg",
+      width: 1500,
+      height: 1500,
+      sourceUrl: "https://example.test/cover.jpg",
+    };
+    const plan = buildTrackPlan(track, draft, makeSettings({ removeUnselectedTags: false }));
+    expect(plan.errors).toEqual([]);
+    expect(plan.changes).toEqual([]);
+  });
+
   it("errors when artwork is selected but missing", () => {
     const track = makeFileInfo({ title: "Song" });
     const draft = draftFor(track);

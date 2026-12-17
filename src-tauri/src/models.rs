@@ -34,10 +34,10 @@ pub struct TrackFileInfo {
     pub error: Option<String>,
 }
 
-/// A song returned by the public iTunes Search API.
+/// A song candidate returned by a metadata provider (Apple Music or Deezer).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct AppleTrack {
+pub struct MetadataTrack {
     pub track_id: Option<u64>,
     pub collection_id: Option<u64>,
     pub title: String,

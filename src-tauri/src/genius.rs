@@ -4,12 +4,20 @@ use reqwest::Client;
 use scraper::node::Node;
 use scraper::{Html, Selector};
 use serde::Deserialize;
+use std::fs;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const GENIUS_SEARCH_URL: &str = "https://api.genius.com/search";
-/// Public website search endpoint used as tokenless fallback.
-const GENIUS_PUBLIC_SEARCH_URL: &str = "https://genius.com/api/search/song";
-const USER_AGENT: &str =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 MusicApp/0.1";
+/// Public website search endpoints used as tokenless fallback.
+const GENIUS_PUBLIC_SEARCH_URLS: [&str; 2] = [
+    "https://genius.com/api/search/song",
+    "https://genius.com/api/search/multi",
+];
+const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 MusicApp/0.1";
+const ACCEPT_LANGUAGE: &str = "en-US,en;q=0.9,it;q=0.8";
+const JSON_ACCEPT: &str = "application/json, text/plain, */*";
+const HTML_ACCEPT: &str =
+    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8";
 
 #[derive(Debug, Deserialize)]
 struct GeniusSearchResponse {
@@ -70,6 +78,28 @@ fn normalize_for_match(value: &str) -> String {
         .join(" ")
 }
 
+/// Accept only Genius song URLs, normalising relative/protocol-less variants.
+fn normalize_genius_url(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let candidate = if let Some(rest) = trimmed.strip_prefix("//") {
+        format!("https://{rest}")
+    } else if let Some(rest) = trimmed.strip_prefix('/') {
+        format!("https://genius.com/{rest}")
+    } else if let Some(rest) = trimmed.strip_prefix("http://") {
+        format!("https://{rest}")
+    } else {
+        trimmed.to_string()
+    };
+    if candidate.starts_with("https://genius.com/") {
+        Some(candidate)
+    } else {
+        None
+    }
+}
+
 /// Pick the Genius result most likely to correspond to the requested song.
 pub fn pick_best_hit<'a>(
     hits: &'a [GeniusHit],
@@ -113,6 +143,7 @@ async fn search_official(
         .get(GENIUS_SEARCH_URL)
         .bearer_auth(token)
         .header(reqwest::header::USER_AGENT, USER_AGENT)
+        .header(reqwest::header::ACCEPT, JSON_ACCEPT)
         .query(&[("q", query)])
         .send()
         .await
@@ -136,31 +167,196 @@ async fn search_official(
         .hits
         .into_iter()
         .filter_map(|wrapper| wrapper.result)
-        .filter(|hit| !hit.url.trim().is_empty())
+        .filter_map(|mut hit| {
+            let normalized = normalize_genius_url(&hit.url)?;
+            hit.url = normalized;
+            Some(hit)
+        })
         .collect())
+}
+
+/// Small helper that turns a blocking `curl` invocation into an async task.
+async fn curl_get(url: &str, accept: &str) -> Result<(u16, Vec<u8>), String> {
+    let url = url.to_string();
+    let accept = accept.to_string();
+    tauri::async_runtime::spawn_blocking(move || curl_get_blocking(&url, &accept))
+        .await
+        .map_err(|err| format!("Errore interno durante il download da Genius: {err}"))?
+}
+
+/// Fallback downloader using the system `curl` binary.
+///
+/// Genius is behind Cloudflare, whose bot protection challenges the TLS
+/// fingerprints of common Rust HTTP clients (including reqwest with both
+/// rustls and native-tls) even when the request headers match a browser.
+/// System curl is available on macOS, Linux and Windows 10+ and its TLS stack
+/// is accepted by Genius, so it is used automatically when reqwest receives
+/// a Cloudflare `403 challenge`.
+fn curl_get_blocking(url: &str, accept: &str) -> Result<(u16, Vec<u8>), String> {
+    use std::process::Command;
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let out_path = std::env::temp_dir().join(format!(
+        "musicapp-genius-{}-{nanos}.tmp",
+        std::process::id()
+    ));
+    let out_path_arg = out_path.to_string_lossy().into_owned();
+
+    let mut command = Command::new("curl");
+    command.args([
+        "--silent",
+        "--show-error",
+        "--location",
+        "--compressed",
+        "--max-time",
+        "35",
+        "--connect-timeout",
+        "12",
+        "--user-agent",
+        USER_AGENT,
+        "--header",
+        &format!("Accept: {accept}"),
+        "--header",
+        &format!("Accept-Language: {ACCEPT_LANGUAGE}"),
+        "--header",
+        "Referer: https://genius.com/",
+        "--output",
+        &out_path_arg,
+        "--write-out",
+        "%{http_code}",
+        "--",
+        url,
+    ]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let output = match command.output() {
+        Ok(output) => output,
+        Err(err) => {
+            let _ = fs::remove_file(&out_path);
+            return Err(format!("curl non disponibile: {err}"));
+        }
+    };
+    let body = fs::read(&out_path).unwrap_or_default();
+    let _ = fs::remove_file(&out_path);
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!("curl terminato con stato {}", output.status)
+        } else {
+            stderr
+        });
+    }
+
+    let status_text = String::from_utf8_lossy(&output.stdout);
+    let status = status_text
+        .trim()
+        .parse::<u16>()
+        .map_err(|_| "Risposta curl non valida.".to_string())?;
+    Ok((status, body))
+}
+
+fn looks_like_challenge(status: u16, body: &[u8]) -> bool {
+    if status == 403 || status == 429 || status == 503 {
+        return true;
+    }
+    let head = String::from_utf8_lossy(&body[..body.len().min(4096)]);
+    head.contains("cf-mitigated") || head.contains("Just a moment...")
+}
+
+/// Download a Genius resource with a realistic browser request. When reqwest
+/// is challenged/fails, retry with system curl, which Cloudflare accepts.
+async fn get_resource(client: &Client, url: &str, accept: &str) -> Result<(u16, Vec<u8>), String> {
+    let mut reqwest_error: Option<String> = None;
+    let mut reqwest_status: Option<u16> = None;
+
+    match client
+        .get(url)
+        .header(reqwest::header::USER_AGENT, USER_AGENT)
+        .header(reqwest::header::ACCEPT, accept)
+        .header(reqwest::header::ACCEPT_LANGUAGE, ACCEPT_LANGUAGE)
+        .header(reqwest::header::REFERER, "https://genius.com/")
+        .send()
+        .await
+    {
+        Ok(response) => {
+            let status = response.status();
+            let challenged = status == reqwest::StatusCode::FORBIDDEN
+                || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+                || response.headers().contains_key("cf-mitigated");
+            if status.is_success() && !challenged {
+                let bytes = response
+                    .bytes()
+                    .await
+                    .map_err(|err| format!("Impossibile leggere la risposta Genius: {err}"))?;
+                let code = status.as_u16();
+                if !looks_like_challenge(code, &bytes) {
+                    return Ok((code, bytes.to_vec()));
+                }
+            }
+            reqwest_status = Some(status.as_u16());
+        }
+        Err(err) => reqwest_error = Some(err.to_string()),
+    }
+
+    match curl_get(url, accept).await {
+        Ok((status, body)) => Ok((status, body)),
+        Err(curl_error) => {
+            if let Some(status) = reqwest_status {
+                Err(format!(
+                    "Genius ha risposto con stato HTTP {status} e il download di riserva (curl) non è riuscito: {curl_error}"
+                ))
+            } else {
+                Err(format!(
+                    "Impossibile contattare Genius: {}; tentativo con curl non riuscito: {curl_error}",
+                    reqwest_error.unwrap_or_else(|| "errore sconosciuto".to_string())
+                ))
+            }
+        }
+    }
+}
+
+async fn fetch_public_hits(
+    client: &Client,
+    endpoint: &str,
+    query: &str,
+) -> Result<Vec<GeniusHit>, String> {
+    let url = reqwest::Url::parse_with_params(endpoint, &[("q", query)])
+        .map_err(|err| format!("URL Genius non valido: {err}"))?;
+    let (status, body) = get_resource(client, url.as_str(), JSON_ACCEPT).await?;
+    if !(200..300).contains(&status) {
+        if status == 403 {
+            return Err("Genius ha bloccato la ricerca (HTTP 403).".to_string());
+        }
+        return Err(format!("Genius ha risposto con stato HTTP {status}."));
+    }
+    let payload: PublicSearchResponse = serde_json::from_slice(&body)
+        .map_err(|err| format!("Risposta Genius non valida: {err}"))?;
+    Ok(public_hits_from_payload(payload))
 }
 
 /// Search the public Genius website (no API token required).
 async fn search_public(client: &Client, query: &str) -> Result<Vec<GeniusHit>, String> {
-    let response = client
-        .get(GENIUS_PUBLIC_SEARCH_URL)
-        .header(reqwest::header::USER_AGENT, USER_AGENT)
-        .query(&[("q", query)])
-        .send()
-        .await
-        .map_err(|err| format!("Impossibile contattare Genius: {err}"))?;
-
-    let status = response.status();
-    if !status.is_success() {
-        return Err(format!("Genius ha risposto con stato HTTP {status}."));
+    let mut last_error: Option<String> = None;
+    for endpoint in GENIUS_PUBLIC_SEARCH_URLS {
+        match fetch_public_hits(client, endpoint, query).await {
+            Ok(hits) if !hits.is_empty() => return Ok(hits),
+            Ok(_) => {}
+            Err(err) => last_error = Some(err),
+        }
     }
-
-    let payload: PublicSearchResponse = response
-        .json()
-        .await
-        .map_err(|err| format!("Risposta Genius non valida: {err}"))?;
-
-    Ok(public_hits_from_payload(payload))
+    match last_error {
+        Some(err) => Err(err),
+        None => Ok(Vec::new()),
+    }
 }
 
 fn public_hits_from_payload(payload: PublicSearchResponse) -> Vec<GeniusHit> {
@@ -170,7 +366,11 @@ fn public_hits_from_payload(payload: PublicSearchResponse) -> Vec<GeniusHit> {
         .into_iter()
         .flat_map(|section| section.hits)
         .filter_map(|wrapper| wrapper.result)
-        .filter(|hit| !hit.url.trim().is_empty())
+        .filter_map(|mut hit| {
+            let normalized = normalize_genius_url(&hit.url)?;
+            hit.url = normalized;
+            Some(hit)
+        })
         .collect()
 }
 
@@ -186,7 +386,9 @@ pub async fn fetch_genius_lyrics(
     token: &str,
 ) -> Result<GeniusLyrics, String> {
     let token = token.trim();
-    let query = format!("{} {}", title.trim(), artist.trim()).trim().to_string();
+    let query = format!("{} {}", title.trim(), artist.trim())
+        .trim()
+        .to_string();
     if query.is_empty() {
         return Err("Titolo e artista sono vuoti: impossibile cercare su Genius.".to_string());
     }
@@ -211,25 +413,17 @@ pub async fn fetch_genius_lyrics(
         .cloned()
         .ok_or_else(|| "Nessun risultato Genius utilizzabile.".to_string())?;
 
-    let page = client
-        .get(&best.url)
-        .header(reqwest::header::USER_AGENT, USER_AGENT)
-        .send()
-        .await
-        .map_err(|err| format!("Impossibile scaricare la pagina Genius: {err}"))?;
-
-    let status = page.status();
-    if !status.is_success() {
+    let (status, page_bytes) = get_resource(client, &best.url, HTML_ACCEPT).await?;
+    if !(200..300).contains(&status) {
+        if status == 403 {
+            return Err("La pagina Genius ha bloccato la richiesta (HTTP 403).".to_string());
+        }
         return Err(format!(
             "La pagina Genius ha risposto con stato HTTP {status}."
         ));
     }
 
-    let html = page
-        .text()
-        .await
-        .map_err(|err| format!("Impossibile leggere la pagina Genius: {err}"))?;
-
+    let html = String::from_utf8_lossy(&page_bytes);
     let lyrics = extract_lyrics_from_html(&html)
         .ok_or_else(|| "Testo non trovato nella pagina Genius.".to_string())?;
 
@@ -244,26 +438,37 @@ pub async fn fetch_genius_lyrics(
 /// Extract and normalize the lyrics contained in Genius HTML.
 pub fn extract_lyrics_from_html(html: &str) -> Option<String> {
     let document = Html::parse_document(html);
-    let selector = Selector::parse(r#"div[data-lyrics-container="true"]"#).ok()?;
+    let selectors = [
+        r#"div[data-lyrics-container="true"]"#,
+        r#"div[class*="Lyrics__Container"]"#,
+        "div.lyrics",
+    ];
 
-    let mut combined = String::new();
-    for container in document.select(&selector) {
-        let mut text = String::new();
-        collect_text(*container, &mut text);
-        let cleaned = normalize_lyrics(&text);
-        if !cleaned.is_empty() {
-            if !combined.is_empty() {
-                combined.push_str("\n\n");
+    for selector_text in selectors {
+        let Ok(selector) = Selector::parse(selector_text) else {
+            continue;
+        };
+        let containers: Vec<_> = document.select(&selector).collect();
+        if containers.is_empty() {
+            continue;
+        }
+        let mut combined = String::new();
+        for container in containers {
+            let mut text = String::new();
+            collect_text(*container, &mut text);
+            let cleaned = normalize_lyrics(&text);
+            if !cleaned.is_empty() {
+                if !combined.is_empty() {
+                    combined.push_str("\n\n");
+                }
+                combined.push_str(&cleaned);
             }
-            combined.push_str(&cleaned);
+        }
+        if !combined.trim().is_empty() {
+            return Some(combined);
         }
     }
-
-    if combined.trim().is_empty() {
-        None
-    } else {
-        Some(combined)
-    }
+    None
 }
 
 fn collect_text(node: NodeRef<'_, Node>, out: &mut String) {
@@ -367,6 +572,21 @@ mod tests {
     }
 
     #[test]
+    fn falls_back_to_legacy_lyrics_markup() {
+        let html = r#"<div class="Lyrics__Container-sc-123"><p>Legacy line one</p><p>Legacy line two</p></div>"#;
+        let lyrics = extract_lyrics_from_html(html).unwrap();
+        assert!(lyrics.contains("Legacy line one"));
+        assert!(lyrics.contains("Legacy line two"));
+
+        let old = r#"<div class="lyrics"><p>Old markup</p></div>"#;
+        assert!(
+            extract_lyrics_from_html(old)
+                .unwrap()
+                .contains("Old markup")
+        );
+    }
+
+    #[test]
     fn ignores_excluded_nodes() {
         let html = r#"
             <div data-lyrics-container="true">
@@ -410,6 +630,43 @@ mod tests {
         assert_eq!(hits[0].title, "Bohemian Rhapsody");
         assert_eq!(hits[0].artist_names, "Queen");
         assert!(hits[0].url.contains("bohemian-rhapsody"));
+    }
+
+    #[test]
+    fn normalizes_and_filters_genius_urls() {
+        assert_eq!(
+            normalize_genius_url("/Queen-bohemian-rhapsody-lyrics").as_deref(),
+            Some("https://genius.com/Queen-bohemian-rhapsody-lyrics")
+        );
+        assert_eq!(
+            normalize_genius_url("http://genius.com/Queen-bohemian-rhapsody-lyrics").as_deref(),
+            Some("https://genius.com/Queen-bohemian-rhapsody-lyrics")
+        );
+        assert_eq!(
+            normalize_genius_url("https://example.com/Queen-bohemian-rhapsody-lyrics"),
+            None
+        );
+        assert_eq!(normalize_genius_url(""), None);
+
+        let payload: PublicSearchResponse = serde_json::from_str(
+            r#"{
+                "response": {
+                    "sections": [
+                        {
+                            "hits": [
+                                { "result": { "title": "A", "url": "https://example.com/a" } },
+                                { "result": { "title": "B", "url": "/B-lyrics" } }
+                            ]
+                        }
+                    ]
+                }
+            }"#,
+        )
+        .unwrap();
+        let hits = public_hits_from_payload(payload);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "B");
+        assert_eq!(hits[0].url, "https://genius.com/B-lyrics");
     }
 
     #[test]

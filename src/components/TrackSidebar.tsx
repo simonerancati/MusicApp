@@ -1,12 +1,14 @@
 import { useMemo, useState } from "react";
-import type { BatchProgress, TrackDraft, TrackFileInfo } from "../types";
+import type { AppSettings, BatchProgress, TrackDraft, TrackFileInfo } from "../types";
 import { AlertIcon, SearchIcon, SparklesIcon, SpinnerIcon } from "./Icons";
 import { formatBytes } from "../lib/format";
+import { buildTrackPlan } from "../lib/planner";
 
 interface TrackSidebarProps {
   tracks: TrackFileInfo[];
   activePath: string | null;
   drafts: Record<string, TrackDraft>;
+  settings: AppSettings;
   busy: BatchProgress | null;
   onSelect: (path: string) => void;
   onAutoMatchAll: () => void;
@@ -16,6 +18,7 @@ export function TrackSidebar({
   tracks,
   activePath,
   drafts,
+  settings,
   busy,
   onSelect,
   onAutoMatchAll,
@@ -106,6 +109,17 @@ export function TrackSidebar({
           const artist =
             track.tags.artist?.trim() || draft?.values.artist.trim() || "";
           const isActive = track.path === activePath;
+          const waitingForAssets =
+            draft != null &&
+            ((draft.artworkLoading && draft.selectedFields.includes("artwork")) ||
+              (draft.lyricsLoading && draft.selectedFields.includes("lyrics")));
+          const unchangedMatch =
+            draft?.selectedApple != null &&
+            !waitingForAssets &&
+            (() => {
+              const plan = buildTrackPlan(track, draft, settings);
+              return plan.errors.length === 0 && plan.changes.length === 0;
+            })();
           return (
             <button
               key={track.path}
@@ -128,7 +142,16 @@ export function TrackSidebar({
                     <AlertIcon size={12} />
                   </span>
                 ) : draft?.selectedApple ? (
-                  <span className="badge badge-success badge-tiny">Match</span>
+                  unchangedMatch ? (
+                    <span
+                      className="badge badge-neutral badge-tiny"
+                      title="Il file contiene già gli stessi dati del match selezionato"
+                    >
+                      Nessuna modifica
+                    </span>
+                  ) : (
+                    <span className="badge badge-success badge-tiny">Match</span>
+                  )
                 ) : null}
               </div>
               <div className="track-item-sub">

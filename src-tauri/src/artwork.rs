@@ -1,21 +1,22 @@
-use crate::apple::artwork_url_for;
 use crate::models::ArtworkPayload;
+use crate::providers::{MetadataProvider, artwork_url_for};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use reqwest::Client;
 
 const USER_AGENT: &str = "MusicApp/0.1 (Tauri)";
 
-/// Download artwork using Apple's `{size}x{size}bb` URL syntax and keep the
-/// returned image as-is. Apple may return dimensions other than requested, and
-/// the image returned by the query is the one that must be kept.
+/// Download artwork using the selected provider's URL syntax and keep the
+/// returned image as-is. Providers may return dimensions other than requested,
+/// and the image returned by the query is the one that must be kept.
 pub async fn fetch_artwork(
     client: &Client,
     artwork_url: &str,
     size: u32,
+    provider: MetadataProvider,
 ) -> Result<ArtworkPayload, String> {
     let size = size.clamp(64, 6000);
-    let target_url = artwork_url_for(artwork_url, size);
+    let target_url = artwork_url_for(provider, artwork_url, size);
 
     let response = client
         .get(&target_url)
@@ -45,7 +46,7 @@ pub async fn fetch_artwork(
         _ => return Err("Formato copertina non supportato (usa JPEG o PNG).".to_string()),
     };
 
-    // Keep the exact bytes returned by the 1500x1500bb query, even when the
+    // Keep the exact bytes returned by the provider query, even when the
     // server answers with different dimensions.
     let data_url = data_url_from_bytes(&raw_bytes, mime);
     Ok(ArtworkPayload {

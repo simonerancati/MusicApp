@@ -13,6 +13,11 @@ import {
 } from "../lib/settings";
 import { openExternal } from "../lib/api";
 import {
+  METADATA_PROVIDER_OPTIONS,
+  providerLabel,
+  providerUsesCountry,
+} from "../lib/providers";
+import {
   RENAME_PLACEHOLDERS,
   SAMPLE_RENAME_VALUES,
   buildRenameFileName,
@@ -38,6 +43,8 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
     fields: [...settings.fields],
   }));
   const [showToken, setShowToken] = useState(false);
+  const selectedProviderLabel = providerLabel(form.metadataProvider);
+  const usesCountry = providerUsesCountry(form.metadataProvider);
 
   const update = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     setForm((previous) => ({ ...previous, [key]: value }));
@@ -102,13 +109,44 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
       }
     >
       <section className="settings-section">
-        <h3>Apple Music</h3>
+        <h3>Provider dei metadati</h3>
         <div className="settings-grid">
           <label className="settings-field">
-            <span>Paese store</span>
+            <span>Fonte dei dati</span>
+            <select
+              className="input"
+              value={form.metadataProvider}
+              onChange={(event) =>
+                update("metadataProvider", event.target.value as AppSettings["metadataProvider"])
+              }
+            >
+              {METADATA_PROVIDER_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <small>
+              {METADATA_PROVIDER_OPTIONS.find((option) => option.value === form.metadataProvider)
+                ?.hint ?? ""}
+            </small>
+          </label>
+        </div>
+        <p className="settings-note">
+          Il provider scelto viene usato per la ricerca, il match automatico e il download della
+          copertina. I testi vengono sempre cercati su Genius.
+        </p>
+      </section>
+
+      <section className="settings-section">
+        <h3>{`Ricerca su ${selectedProviderLabel}`}</h3>
+        <div className="settings-grid">
+          <label className="settings-field">
+            <span>Paese store (Apple Music)</span>
             <select
               className="input"
               value={form.country}
+              disabled={!usesCountry}
               onChange={(event) => update("country", event.target.value)}
             >
               {COUNTRY_OPTIONS.map((option) => (
@@ -117,6 +155,11 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
                 </option>
               ))}
             </select>
+            <small>
+              {usesCountry
+                ? "Store iTunes usato per la ricerca e per il paese dei risultati."
+                : "Il paese si applica solo ad Apple Music: Deezer usa il catalogo internazionale."}
+            </small>
           </label>
           <label className="settings-field">
             <span>Risultati per ricerca</span>
@@ -333,14 +376,15 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
             />
             <small>
               Default <strong>{ARTWORK_SIZE_DEFAULT}×{ARTWORK_SIZE_DEFAULT}</strong> (formato Apple{" "}
-              <code>{ARTWORK_SIZE_DEFAULT}x{ARTWORK_SIZE_DEFAULT}bb</code>). Da{" "}
+              <code>{ARTWORK_SIZE_DEFAULT}x{ARTWORK_SIZE_DEFAULT}bb</code>; per Deezer il CDN viene
+              richiesto a <code>{ARTWORK_SIZE_DEFAULT}x{ARTWORK_SIZE_DEFAULT}</code>). Da{" "}
               {ARTWORK_SIZE_MIN} a {ARTWORK_SIZE_MAX}px.
             </small>
           </label>
         </div>
         <p className="settings-note">
-          L'immagine restituita dalla richiesta viene salvata così com'è, anche se Apple risponde
-          con dimensioni diverse da quelle richieste.
+          L'immagine restituita dalla richiesta viene salvata così com'è, anche se il provider
+          risponde con dimensioni diverse da quelle richieste.
         </p>
       </section>
 
@@ -407,8 +451,7 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
             <span>
               <strong>Scarica il testo automaticamente</strong>
               <small>
-                Dopo il match Apple Music cerca il testo su Genius (con il token se presente,
-                altrimenti con la ricerca pubblica senza token).
+                {`Dopo il match con ${selectedProviderLabel} cerca il testo su Genius (con il token se presente, altrimenti con la ricerca pubblica senza token).`}
               </small>
             </span>
           </label>
@@ -436,7 +479,7 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
               onChange={(event) => update("autoSearchOnSelect", event.target.checked)}
             />
             <span>
-              <strong>Cerca su Apple Music alla selezione del brano</strong>
+              <strong>{`Cerca su ${selectedProviderLabel} alla selezione del brano`}</strong>
               <small>La ricerca usa i metadati già presenti nel file (titolo e artista).</small>
             </span>
           </label>

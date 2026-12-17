@@ -1,8 +1,9 @@
 # MusicApp
 
 Desktop app (Tauri v2 + React + TypeScript) that completes the tags of **MP3** and
-**FLAC** files using metadata and cover art from the public **iTunes Search API
-(Apple Music)** and lyrics from **Genius.com**.
+**FLAC** files using metadata and cover art from a configurable provider —
+**Apple Music** (public iTunes Search API, default) or **Deezer** (public Deezer
+API) — and lyrics from **Genius.com**.
 
 Every change is previewed and confirmed before anything is written to disk.
 
@@ -11,7 +12,13 @@ Every change is previewed and confirmed before anything is written to disk.
 - **Import** single MP3/FLAC files or whole folders (recursive scan optional).
 - **Search queries come from the file's existing tags** (title + artist), never
   from the filename. An untagged file must be matched manually.
-- **Auto-match** ranks relevant Apple Music results by:
+- **Metadata provider**: choose **Apple Music** or **Deezer** in Settings. The
+  selected provider is used for search, auto-match, album choosing and cover art
+  download. Apple Music uses the selected store country and filters results by
+  relevance; Deezer uses its international catalogue and enriches the first
+  results with track details (track/disc numbers, release date, album artist,
+  genre, track total).
+- **Auto-match** ranks relevant provider results by:
   - title/artist similarity (accent- and case-insensitive);
   - exclusion of live/remix/karaoke/cover variants unless the file metadata
     itself carries that qualifier;
@@ -27,14 +34,19 @@ Every change is previewed and confirmed before anything is written to disk.
   Artist tag for compilation/soundtrack/multi-artist albums (localized album
   artist names such as `Artisti Vari` are also normalised to `Various Artists`).
   The track's own Artist tag stays the performer of the individual track.
-- **Cover art** is fetched from Apple Music using the
-  `{size}x{size}bb` URL format (default `1500x1500bb`). The image returned by
-  Apple is stored **as-is**, even when its dimensions differ from the requested
-  size; the actual width×height is shown in the UI and preview.
+- **Cover art** is fetched from the selected provider using its own URL format:
+  Apple Music `{size}x{size}bb` (default `1500x1500bb`) or Deezer CDN
+  `{size}x{size}-000000-80-0-0.jpg` (Deezer sizes are clamped to the CDN limit
+  of 1800px). The image returned by the provider is stored **as-is**, even when
+  its dimensions differ from the requested size; the actual width×height is
+  shown in the UI and preview.
 - **Lyrics** are searched on Genius and extracted from the song page. A free
   Genius API Client Access Token is **optional**: without a token MusicApp uses
   Genius's public website search; if a token is configured the official API is
-  tried first and the public search is used as fallback. Storage is configurable:
+  tried first and the public search is used as fallback. When Genius/Cloudflare
+  challenges a direct HTTP client request, MusicApp automatically retries with
+  the system `curl` binary, so lyrics still load on macOS, Linux and Windows
+  10+. Storage is configurable:
   - embedded in the file (ID3v2 `USLT` for MP3, `LYRICS` for FLAC);
   - sidecar `.lrc` file next to the track;
   - both.
@@ -59,6 +71,10 @@ Every change is previewed and confirmed before anything is written to disk.
   is kept, existing destination files are never overwritten and batch
   collisions are flagged in the preview. Existing `.lrc` sidecars follow the
   renamed audio file.
+- **Sidebar status**: each track shows `Scegli` when an album must be chosen, a
+  warning/error when auto-match fails, `Match` when a match is selected, and
+  **`Nessuna modifica`** when the file already contains the same metadata (and
+  comparable artwork) as the selected match, so no changes would be written.
 - **Preview & confirmation** dialog before writing shows every write, removal,
   artwork change, `.lrc` sidecar, rename (old → new file name and final path)
   and backup path; plans with errors are skipped in batch apply.
@@ -73,8 +89,11 @@ Every change is previewed and confirmed before anything is written to disk.
 - Node.js 20+ and npm
 - Rust (stable) and the [Tauri v2 system prerequisites](https://v2.tauri.app/start/prerequisites/)
   for your OS (on macOS: Xcode Command Line Tools)
+- A system `curl` binary for the Genius fallback downloader (preinstalled on
+  macOS and Linux, included in Windows 10 1803+)
 - A Genius API Client Access Token is optional and only needed to use the
-  official Genius API instead of the public website search.
+  official Genius API instead of the public website search. Deezer needs no API
+  key or token.
 
 An `.npmrc` with `legacy-peer-deps=true` is included so `npm install` resolves
 the React 19 / Vitest 4 peer dependency graph on npm 9.
@@ -95,18 +114,35 @@ npm run build                              # tsc + vite build
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust backend tests
 ```
 
+## GitHub Actions releases (every push)
+
+`.github/workflows/release.yml` runs on **every push**:
+
+1. **Test**: installs Linux Tauri dependencies, runs frontend tests
+   (`npm test`), the frontend build (`npm run build`) and the Rust tests
+   (`cargo test --lib`).
+2. **Build** (after tests pass, in parallel):
+   - **macOS universal**: adds `aarch64-apple-darwin` and
+     `x86_64-apple-darwin` and builds `universal-apple-darwin`, packaged as
+     `MusicApp-<version>-macos-universal.zip`.
+   - **Windows x64**: builds NSIS and MSI installers plus a portable
+     `MusicApp-<version>-windows-x64-portable.exe`.
+   - **Linux x86_64**: builds `.deb` and `.AppImage` packages.
+3. **Release**: creates/updates a GitHub Release tagged
+   `v<version>-build.<run_number>` and attaches all artifacts.
+
+The workflow needs `contents: write` (configured in the file) and uses the
+repository's `GITHUB_TOKEN`. A new release is published for every pushed commit.
+
 ## macOS app
 
-A prebuilt **universal** macOS bundle (Apple Silicon + Intel, macOS 11 or later)
-is available in `release/macOS/`:
-
-- `MusicApp.app` — ready-to-use application bundle
-- `MusicApp-0.1.0-macos-universal.zip` — zipped bundle for distribution
-
-The bundle is ad-hoc signed (not notarized with an Apple Developer ID). If
-macOS blocks the first launch because the app was downloaded from the internet,
-right-click `MusicApp.app` → **Apri**, or allow it from *Impostazioni di Sistema
-→ Privacy e sicurezza*, or remove the quarantine attribute:
+The updated macOS **universal** bundle (Apple Silicon + Intel, macOS 11 or
+later) is produced by the GitHub Actions workflow on every push and attached to
+the GitHub Release as `MusicApp-<version>-macos-universal.zip`. The CI bundle is
+ad-hoc signed (not notarized with an Apple Developer ID). If macOS blocks the
+first launch because the app was downloaded from the internet, right-click
+`MusicApp.app` → **Apri**, or allow it from *Impostazioni di Sistema → Privacy
+e sicurezza*, or remove the quarantine attribute:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/MusicApp.app
@@ -122,12 +158,25 @@ npm run tauri build
 The resulting bundle is written to
 `src-tauri/target/release/bundle/macos/MusicApp.app`.
 
+## Linux app
+
+A prebuilt Linux **aarch64 (ARM64)** build is available in `release/Linux/`:
+
+- `MusicApp-0.1.0-linux-aarch64.deb` — Debian/Ubuntu package
+  (`sudo apt install ./MusicApp-0.1.0-linux-aarch64.deb`)
+- `MusicApp-0.1.0-linux-aarch64.AppImage` — portable application
+  (`chmod +x` then run; requires WebKitGTK 4.1 and GTK 3)
+
+Linux **x86_64** packages (`.deb` and `.AppImage`) and the Windows installers
+are produced by the GitHub Actions workflow on every push.
+
 ## Using the app
 
 1. **Import** files or a folder. Each file is read with its existing tags.
 2. Selecting a track fills the editor from the embedded tags and, if enabled,
-   runs an Apple Music search using **title + artist from the tags**.
-3. Pick an Apple Music result, or press **Match automatico**:
+   runs a search on the selected provider using **title + artist from the
+   tags**.
+3. Pick a provider result, or press **Match automatico**:
    - one album group → the preferred version (Explicit / Deluxe when enabled)
      is applied and artwork is downloaded;
    - several album groups → the **album chooser** opens (a queue in batch
@@ -149,8 +198,9 @@ Stored in `localStorage` under `musicapp.settings.v1`.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| Store country | `IT` | iTunes Search API `country` parameter. |
-| Results per search | `10` | Number of Apple Music results (1–50). |
+| Metadata provider | `Apple Music` | Data source for search and artwork: `Apple Music` or `Deezer`. |
+| Store country | `IT` | iTunes Search API `country` parameter (only used by Apple Music). |
+| Results per search | `10` | Number of provider results (1–50). |
 | Prefer Explicit | on | Prefer `explicit` over `cleaned`/`notExplicit` when variants of the same album exist and in search ranking. |
 | Prefer Deluxe | on | Prefer Deluxe/expanded editions of the same album when available. |
 | Strip “- Single” | on | Remove Apple's `- Single` suffix from album names. |
@@ -161,12 +211,12 @@ Stored in `localStorage` under `musicapp.settings.v1`.
 | ID3v1 copy (MP3) | on | Mirror the final tags into the legacy ID3v1 (“tag 1”) tag of MP3 files. |
 | Auto-rename files | off | Rename the audio file after tags are written. |
 | Rename template | `{artist} - {album} - {title}` | File name template; placeholders `{artist}`, `{album}`, `{title}`, `{trackNumber}`, `{year}`, `{genre}`. |
-| Artwork size | `1500` | Requested `{size}x{size}bb` size (500–3000). Returned image is kept as-is regardless of dimensions. |
+| Artwork size | `1500` | Requested square size (500–3000). Used as `{size}x{size}bb` for Apple Music and `{size}x{size}-…jpg` for Deezer (max 1800px). Returned image is kept as-is regardless of dimensions. |
 | Genius token | empty | Optional Genius API Client Access Token. |
 | Lyrics storage | Embedded | Embedded, `.lrc` sidecar, or both. In sidecar-only mode embedded lyrics are removed. |
-| Auto-fetch lyrics | on | After an Apple match, search Genius automatically (official API with token, otherwise public search). |
+| Auto-fetch lyrics | on | After a match from the selected provider, search Genius automatically (official API with token, otherwise public search). |
 | Recursive scan | on | Include subfolders when importing folders. |
-| Search on select | on | Run an Apple Music search (from file tags) when a track is selected. |
+| Search on select | on | Run a search on the selected provider (from file tags) when a track is selected. |
 
 ### Genius without a token
 
@@ -177,6 +227,12 @@ create a client at <https://genius.com/api-clients> and copy its **Client Access
 Token** into Settings → Testi (Genius). If a configured token is rejected, the
 app falls back to the public search. The token is stored locally in
 `localStorage`.
+
+Genius.com is protected by Cloudflare: some native HTTP/TLS client
+fingerprints are answered with `403 Forbidden` even with browser headers. When
+the in-app request is blocked, MusicApp retries the same Genius URL with the
+system `curl` binary (no shell is involved; arguments are passed directly) and
+parses the response normally.
 
 ### Sidecar lyrics format
 
@@ -204,17 +260,20 @@ artwork, lyrics and all other fields.
 
 - `src-tauri/src/`
   - `apple.rs` — iTunes Search API client and `{size}x{size}bb` artwork URL rewrite.
-  - `artwork.rs` — artwork download (raw bytes kept as returned), data-URL helpers, JPEG/PNG validation.
-  - `genius.rs` — Genius search (official API when a token is set, public website search fallback) + song-page lyrics scraping (`div[data-lyrics-container]`).
+  - `deezer.rs` — public Deezer API client (`/search`), track/album detail enrichment and Deezer CDN artwork URL rewrite.
+  - `providers.rs` — provider selection/dispatch for search and artwork URLs.
+  - `artwork.rs` — provider-aware artwork download (raw bytes kept as returned), data-URL helpers, JPEG/PNG validation.
+  - `genius.rs` — Genius search (official API when a token is set, public website search fallback) + song-page lyrics scraping (`div[data-lyrics-container]`), with automatic `curl` fallback when Cloudflare blocks reqwest.
   - `tags.rs` — lofty-based MP3/FLAC tag reading/writing, ID3v1 copy, safe rename, backup, `.lrc` sidecar, unselected-tag removal.
-  - `commands.rs` — Tauri commands: `scan_music_files`, `read_track`, `search_apple_music`, `fetch_artwork`, `fetch_genius_lyrics`, `apply_tags`.
+  - `commands.rs` — Tauri commands: `scan_music_files`, `read_track`, `search_metadata`, `search_apple_music` (legacy), `fetch_artwork`, `fetch_genius_lyrics`, `apply_tags`.
   - `models.rs` — serde models shared with the frontend (camelCase).
 - `src/`
   - `App.tsx` — application state, import, search, auto-match queues, lyrics/artwork fetching, apply flow and path updates after rename.
-  - `lib/normalize.ts` — tag-based query, Apple value mapping, `- Single` normalization, Various Artists detection, paths.
+  - `lib/normalize.ts` — tag-based query, provider value mapping, `- Single` normalization, Various Artists detection, thumbnail/path helpers.
   - `lib/matching.ts` — relevance filtering, explicit/deluxe preference, album grouping and auto-match analysis.
+  - `lib/providers.ts` — provider labels, options and URL-based provider detection.
   - `lib/rename.ts` — rename template rendering and filename sanitisation/truncation.
-  - `lib/planner.ts` — builds the exact `ApplyTagsRequest` plus preview changes/errors/removals/rename conflicts.
+  - `lib/planner.ts` — builds the exact `ApplyTagsRequest` plus preview changes/errors/removals/rename conflicts, including unchanged-artwork detection used by the sidebar.
   - `lib/fields.ts`, `lib/settings.ts`, `lib/api.ts`, `lib/format.ts` — field definitions, persisted settings, Tauri wrappers, formatting.
   - `components/` — sidebar, workspace, metadata form, artwork/lyrics/search panels, settings, album chooser, confirmation dialog.
 
@@ -223,5 +282,6 @@ artwork, lyrics and all other fields.
 - Only `.mp3` and `.flac` are supported; other files are ignored during scanning.
 - Lyrics scraping depends on Genius page markup; if the markup changes, extraction may need updating. The public search endpoint is unofficial and can change or rate-limit requests.
 - Automatic rename rejects invalid names, extension changes and existing destination files; batch rename collisions are blocked in the preview. A failed rename after tags were written leaves the file at its original path (the error is shown in the result toast).
-- Apple Music results depend on the selected store country and on the public iTunes Search API.
-- The app sends network requests only to `itunes.apple.com`, Apple's artwork CDN (`mzstatic.com`), `api.genius.com` and `genius.com`.
+- Apple Music results depend on the selected store country and on the public iTunes Search API. Deezer results depend on the public Deezer API and CDN; some fields (composer, comment, lyrics) are never provided by metadata providers and are kept from the file.
+- The app sends network requests only to `itunes.apple.com`, Apple's artwork CDN (`mzstatic.com`), `api.deezer.com`, Deezer's artwork CDN (`dzcdn.net`), `api.genius.com` and `genius.com` (via `curl` fallback when blocked).
+- Updated macOS, Windows and Linux x86_64 builds are produced by the GitHub Actions workflow on every push; the prebuilt Linux aarch64 packages in `release/Linux/` were built locally on ARM64 Linux.

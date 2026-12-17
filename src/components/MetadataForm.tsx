@@ -1,6 +1,7 @@
 import type { AppSettings, FieldId, TextFieldId, TrackDraft, TrackFileInfo } from "../types";
 import { FIELD_DEFS, snapshotValue } from "../lib/fields";
 import { truncateText } from "../lib/format";
+import { providerLabel } from "../lib/providers";
 import { CheckIcon, CloseIcon, SparklesIcon } from "./Icons";
 
 interface MetadataFormProps {
@@ -32,8 +33,7 @@ export function MetadataForm({
         <div>
           <h2>Metadati</h2>
           <p className="card-sub">
-            I valori arrivano dai tag del file o dal match Apple Music. Puoi modificarli prima di
-            applicare.
+            {`I valori arrivano dai tag del file o dal match ${providerLabel(settings.metadataProvider)}. Puoi modificarli prima di applicare.`}
           </p>
         </div>
         <div className="card-head-actions">

@@ -2,9 +2,10 @@ use crate::apple::search_apple_music as search_apple;
 use crate::artwork::fetch_artwork as download_artwork;
 use crate::genius::fetch_genius_lyrics as search_genius;
 use crate::models::{
-    AppleTrack, ApplyResult, ApplyTagsRequest, ArtworkPayload, GeniusLyrics, TagSnapshot,
+    ApplyResult, ApplyTagsRequest, ArtworkPayload, GeniusLyrics, MetadataTrack, TagSnapshot,
     TrackFileInfo,
 };
+use crate::providers::{MetadataProvider, search_metadata as search_provider};
 use crate::tags::{apply_tags as write_tags, is_supported_audio_path, read_track_info};
 use reqwest::Client;
 use std::collections::BTreeSet;
@@ -90,12 +91,25 @@ pub fn read_track(path: String) -> Result<TrackFileInfo, String> {
 }
 
 #[tauri::command]
+pub async fn search_metadata(
+    provider: String,
+    query: String,
+    country: String,
+    limit: u32,
+    client: State<'_, ApiClient>,
+) -> Result<Vec<MetadataTrack>, String> {
+    let provider = MetadataProvider::parse(&provider)?;
+    search_provider(&client.0, provider, &query, &country, limit).await
+}
+
+/// Kept for backwards compatibility with older frontends/scripts.
+#[tauri::command]
 pub async fn search_apple_music(
     query: String,
     country: String,
     limit: u32,
     client: State<'_, ApiClient>,
-) -> Result<Vec<AppleTrack>, String> {
+) -> Result<Vec<MetadataTrack>, String> {
     search_apple(&client.0, &query, &country, limit).await
 }
 
@@ -103,9 +117,18 @@ pub async fn search_apple_music(
 pub async fn fetch_artwork(
     artwork_url: String,
     size: u32,
+    provider: Option<String>,
     client: State<'_, ApiClient>,
 ) -> Result<ArtworkPayload, String> {
-    download_artwork(&client.0, &artwork_url, size).await
+    let provider = match provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(value) => MetadataProvider::parse(value)?,
+        None => MetadataProvider::detect_from_url(&artwork_url),
+    };
+    download_artwork(&client.0, &artwork_url, size, provider).await
 }
 
 #[tauri::command]

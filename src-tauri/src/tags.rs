@@ -1,7 +1,5 @@
 use crate::artwork::{decode_data_url, validate_artwork_bytes};
-use crate::models::{
-    ApplyResult, ApplyTagsRequest, TagSnapshot, TagValues, TrackFileInfo,
-};
+use crate::models::{ApplyResult, ApplyTagsRequest, TagSnapshot, TagValues, TrackFileInfo};
 use lofty::config::WriteOptions;
 use lofty::file::TaggedFileExt;
 use lofty::id3::v1::Id3v1Tag;
@@ -29,8 +27,12 @@ pub fn read_track_info(path: &Path) -> Result<TrackFileInfo, String> {
         ));
     }
 
-    let metadata = fs::metadata(path)
-        .map_err(|err| format!("Impossibile leggere i dati del file {}: {err}", path.display()))?;
+    let metadata = fs::metadata(path).map_err(|err| {
+        format!(
+            "Impossibile leggere i dati del file {}: {err}",
+            path.display()
+        )
+    })?;
 
     let file_name = path
         .file_name()
@@ -101,9 +103,7 @@ fn snapshot_from_tag(tag: &Tag) -> TagSnapshot {
         title: tag.title().map(|value| value.into_owned()),
         artist: tag.artist().map(|value| value.into_owned()),
         album: tag.album().map(|value| value.into_owned()),
-        album_artist: tag
-            .get_string(ItemKey::AlbumArtist)
-            .map(str::to_string),
+        album_artist: tag.get_string(ItemKey::AlbumArtist).map(str::to_string),
         track_number: tag.track(),
         track_total: tag.track_total(),
         disc_number: tag.disk(),
@@ -116,9 +116,7 @@ fn snapshot_from_tag(tag: &Tag) -> TagSnapshot {
         isrc: tag.get_string(ItemKey::Isrc).map(str::to_string),
         has_artwork: first_picture.is_some(),
         artwork_mime,
-        artwork_bytes: first_picture.and_then(|picture| {
-            u32::try_from(picture.data().len()).ok()
-        }),
+        artwork_bytes: first_picture.and_then(|picture| u32::try_from(picture.data().len()).ok()),
     }
 }
 
@@ -140,7 +138,10 @@ fn is_mp3_path(path: &Path) -> bool {
 /// Validate a requested new file name and resolve it inside the source folder.
 /// Refuses path separators, invalid characters, extension changes and existing
 /// destination files so that nothing is modified when validation fails.
-fn resolve_rename_target(source: &Path, requested: Option<&str>) -> Result<Option<PathBuf>, String> {
+fn resolve_rename_target(
+    source: &Path,
+    requested: Option<&str>,
+) -> Result<Option<PathBuf>, String> {
     let Some(raw) = requested else {
         return Ok(None);
     };
@@ -212,15 +213,21 @@ fn non_empty(value: &Option<String>) -> Option<&str> {
 }
 
 fn parse_number(field: &str, value: &str) -> Result<u32, String> {
-    value
-        .trim()
-        .parse::<u32>()
-        .map_err(|_| format!("Valore non valido per il campo {field}: \"{}\"", value.trim()))
+    value.trim().parse::<u32>().map_err(|_| {
+        format!(
+            "Valore non valido per il campo {field}: \"{}\"",
+            value.trim()
+        )
+    })
 }
 
 fn parse_year(value: &str) -> Result<u16, String> {
     let trimmed = value.trim();
-    let digits: String = trimmed.chars().take_while(|c| c.is_ascii_digit()).take(4).collect();
+    let digits: String = trimmed
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .take(4)
+        .collect();
     if digits.len() != 4 {
         return Err(format!(
             "Valore non valido per il campo year: \"{trimmed}\" (atteso un anno a 4 cifre)"
@@ -344,12 +351,8 @@ pub fn apply_tags(request: &ApplyTagsRequest) -> Result<ApplyResult, String> {
 
     let backup_path = if request.backup {
         let backup = backup_path_for(path);
-        fs::copy(path, &backup).map_err(|err| {
-            format!(
-                "Impossibile creare il backup {}: {err}",
-                backup.display()
-            )
-        })?;
+        fs::copy(path, &backup)
+            .map_err(|err| format!("Impossibile creare il backup {}: {err}", backup.display()))?;
         Some(backup.to_string_lossy().into_owned())
     } else {
         None
@@ -553,9 +556,7 @@ pub fn apply_tags(request: &ApplyTagsRequest) -> Result<ApplyResult, String> {
                         lrc_path.display()
                     )
                 })?;
-                if final_path != original_path
-                    && old_lrc_path != lrc_path
-                    && old_lrc_path.is_file()
+                if final_path != original_path && old_lrc_path != lrc_path && old_lrc_path.is_file()
                 {
                     let _ = fs::remove_file(&old_lrc_path);
                 }
@@ -570,10 +571,7 @@ pub fn apply_tags(request: &ApplyTagsRequest) -> Result<ApplyResult, String> {
     // When the audio file is renamed, keep an existing sidecar file associated with it.
     if final_path != original_path {
         let new_lrc_path = final_path.with_extension("lrc");
-        if old_lrc_path != new_lrc_path
-            && old_lrc_path.is_file()
-            && !new_lrc_path.exists()
-        {
+        if old_lrc_path != new_lrc_path && old_lrc_path.is_file() && !new_lrc_path.exists() {
             let _ = fs::rename(&old_lrc_path, &new_lrc_path);
         }
     }
@@ -593,8 +591,8 @@ pub fn apply_tags(request: &ApplyTagsRequest) -> Result<ApplyResult, String> {
 mod tests {
     use super::*;
     use crate::artwork::data_url_from_bytes;
-    use lofty::file::AudioFile;
     use image::{ImageBuffer, Rgb};
+    use lofty::file::AudioFile;
     use std::io::Cursor;
 
     fn fixture_path(name: &str) -> PathBuf {
@@ -624,9 +622,21 @@ mod tests {
         ApplyTagsRequest {
             path: path.to_string_lossy().into_owned(),
             fields: vec![
-                "title", "artist", "album", "albumArtist", "trackNumber", "trackTotal",
-                "discNumber", "discTotal", "year", "genre", "composer", "comment", "lyrics",
-                "isrc", "artwork",
+                "title",
+                "artist",
+                "album",
+                "albumArtist",
+                "trackNumber",
+                "trackTotal",
+                "discNumber",
+                "discTotal",
+                "year",
+                "genre",
+                "composer",
+                "comment",
+                "lyrics",
+                "isrc",
+                "artwork",
             ]
             .into_iter()
             .map(str::to_string)
@@ -664,8 +674,18 @@ mod tests {
         let request = full_request(&path, png_data_url(64));
         let result = apply_tags(&request).unwrap();
 
-        assert!(result.backup_path.as_ref().is_some_and(|p| Path::new(p).exists()));
-        assert!(result.sidecar_path.as_ref().is_some_and(|p| Path::new(p).exists()));
+        assert!(
+            result
+                .backup_path
+                .as_ref()
+                .is_some_and(|p| Path::new(p).exists())
+        );
+        assert!(
+            result
+                .sidecar_path
+                .as_ref()
+                .is_some_and(|p| Path::new(p).exists())
+        );
         assert!(result.written_fields.contains(&"lyrics".to_string()));
         assert!(result.written_fields.contains(&"artwork".to_string()));
 
@@ -683,7 +703,12 @@ mod tests {
         assert_eq!(tags.composer.as_deref(), Some("Freddie Mercury"));
         assert_eq!(tags.comment.as_deref(), Some("Test comment"));
         assert_eq!(tags.isrc.as_deref(), Some("GBUM71029604"));
-        assert!(tags.lyrics.as_deref().unwrap().contains("Is this the real life?"));
+        assert!(
+            tags.lyrics
+                .as_deref()
+                .unwrap()
+                .contains("Is this the real life?")
+        );
         assert!(tags.has_artwork);
         assert_eq!(tags.artwork_mime.as_deref(), Some("image/png"));
         assert!(tags.artwork_bytes.unwrap() > 0);
@@ -714,7 +739,12 @@ mod tests {
         assert_eq!(tags.genre.as_deref(), Some("Rock"));
         assert_eq!(tags.composer.as_deref(), Some("Freddie Mercury"));
         assert_eq!(tags.isrc.as_deref(), Some("GBUM71029604"));
-        assert!(tags.lyrics.as_deref().unwrap().contains("Is this the real life?"));
+        assert!(
+            tags.lyrics
+                .as_deref()
+                .unwrap()
+                .contains("Is this the real life?")
+        );
         assert!(tags.has_artwork);
         assert_eq!(tags.artwork_mime.as_deref(), Some("image/png"));
     }
@@ -903,9 +933,16 @@ mod tests {
         let result = apply_tags(&second).unwrap();
         assert!(result.id3v1_written);
         let tagged = lofty::read_from_path(&path).unwrap();
-        assert_eq!(tagged.tag_types().filter(|t| *t == TagType::Id3v1).count(), 1);
+        assert_eq!(
+            tagged.tag_types().filter(|t| *t == TagType::Id3v1).count(),
+            1
+        );
         let id3v1 = tagged.tag(TagType::Id3v1).expect("ID3v1 tag");
-        assert!(id3v1.title().is_some_and(|title| title.starts_with("Titolo molto lungo")));
+        assert!(
+            id3v1
+                .title()
+                .is_some_and(|title| title.starts_with("Titolo molto lungo"))
+        );
         assert_eq!(id3v1.artist().as_deref(), Some("Artista"));
         assert_eq!(id3v1.genre().as_deref(), Some("Rock"));
         let bytes = fs::read(&path).unwrap();
@@ -933,9 +970,7 @@ mod tests {
         let tagged = lofty::read_from_path(&mp3).unwrap();
         assert!(!tagged.tag_types().any(|t| t == TagType::Id3v1));
         let bytes = fs::read(&mp3).unwrap();
-        assert!(
-            bytes.len() < 128 || &bytes[bytes.len() - 128..bytes.len() - 125] != b"TAG"
-        );
+        assert!(bytes.len() < 128 || &bytes[bytes.len() - 128..bytes.len() - 125] != b"TAG");
     }
 
     #[test]
@@ -956,7 +991,10 @@ mod tests {
         );
         assert_eq!(result.track.path, target.to_string_lossy());
         assert_eq!(result.track.file_name, new_name);
-        assert_eq!(result.track.tags.title.as_deref(), Some("Bohemian Rhapsody"));
+        assert_eq!(
+            result.track.tags.title.as_deref(),
+            Some("Bohemian Rhapsody")
+        );
 
         // Backup stays next to the original file name; sidecar follows the new name.
         let backup = result.backup_path.expect("backup path");
@@ -997,7 +1035,10 @@ mod tests {
         assert!(!path.exists());
         assert!(!old_lrc.exists());
         let new_lrc = target.with_extension("lrc");
-        assert_eq!(fs::read_to_string(&new_lrc).unwrap(), "[ti:Old]\n\nExisting lyrics");
+        assert_eq!(
+            fs::read_to_string(&new_lrc).unwrap(),
+            "[ti:Old]\n\nExisting lyrics"
+        );
         assert_eq!(result.track.file_name, "Renamed Flac.flac");
     }
 
@@ -1010,7 +1051,10 @@ mod tests {
         for bad_name in ["../escape.mp3", "sub/song.mp3", ".", "..", "other.txt", ""] {
             let mut request = full_request(&path, png_data_url(64));
             request.rename_file_name = Some(bad_name.to_string());
-            assert!(apply_tags(&request).is_err(), "expected error for {bad_name:?}");
+            assert!(
+                apply_tags(&request).is_err(),
+                "expected error for {bad_name:?}"
+            );
             assert_eq!(fs::read(&path).unwrap(), original);
             assert!(!dir.path().join("sample.mp3.bak").exists());
         }
@@ -1025,5 +1069,4 @@ mod tests {
         assert_eq!(fs::read(&taken).unwrap(), b"keep me");
         assert!(!dir.path().join("sample.mp3.bak").exists());
     }
-
 }

@@ -1,0 +1,210 @@
+name: Release
+
+on:
+  push:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            build-essential
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Frontend tests
+        run: npm test
+
+      - name: Frontend build
+        run: npm run build
+
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS universal
+            os: macos-latest
+            artifact: macos
+            target: universal-apple-darwin
+            bundles: app
+          - name: Windows x64
+            os: windows-latest
+            artifact: windows
+            target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+          - name: Linux x86_64
+            os: ubuntu-22.04
+            artifact: linux
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: startsWith(matrix.os, 'ubuntu')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            libxdo-dev \
+            libfuse2 \
+            build-essential \
+            curl \
+            wget \
+            file
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Add macOS universal Rust targets
+        if: matrix.target == 'universal-apple-darwin'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Read app version
+        id: version
+        shell: bash
+        run: echo "version=$(node -p "require('./src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Build Tauri bundles
+        run: npm run tauri build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      - name: Package macOS artifacts
+        if: matrix.artifact == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/MusicApp.app"
+          mkdir -p release-artifacts
+          test -d "$APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" \
+            "release-artifacts/MusicApp-${VERSION}-macos-universal.zip"
+
+      - name: Package Windows artifacts
+        if: matrix.artifact == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          BUNDLE="src-tauri/target/x86_64-pc-windows-msvc/release/bundle"
+          mkdir -p release-artifacts
+          cp "$BUNDLE"/nsis/*.exe "release-artifacts/MusicApp-${VERSION}-windows-x64-setup.exe"
+          cp "$BUNDLE"/msi/*.msi "release-artifacts/MusicApp-${VERSION}-windows-x64.msi"
+          # Portable executable archive (requires WebView2 on Windows 10/11).
+          EXE="$(find src-tauri/target/x86_64-pc-windows-msvc/release -maxdepth 1 -name '*.exe' | head -n 1)"
+          test -n "$EXE"
+          cp "$EXE" "release-artifacts/MusicApp-${VERSION}-windows-x64-portable.exe"
+
+      - name: Package Linux artifacts
+        if: matrix.artifact == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          BUNDLE="src-tauri/target/x86_64-unknown-linux-gnu/release/bundle"
+          mkdir -p release-artifacts
+          cp "$BUNDLE"/deb/*.deb "release-artifacts/MusicApp-${VERSION}-linux-x86_64.deb"
+          cp "$BUNDLE"/appimage/*.AppImage "release-artifacts/MusicApp-${VERSION}-linux-x86_64.AppImage"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}-artifacts
+          path: release-artifacts/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Read app version
+        id: version
+        run: echo "version=$(node -p "require('./src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: List release assets
+        run: ls -la release-artifacts
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}-build.${{ github.run_number }}
+          name: MusicApp v${{ steps.version.outputs.version }} (build ${{ github.run_number }})
+          body: |
+            Automatic build of MusicApp ${{ steps.version.outputs.version }}.
+
+            - Commit: `${{ github.sha }}`
+            - Branch/ref: `${{ github.ref_name }}`
+            - Build number: `${{ github.run_number }}`
+
+            Artifacts:
+            - macOS universal (`MusicApp-${{ steps.version.outputs.version }}-macos-universal.zip`)
+            - Windows x64 (`.exe` installer, `.msi` installer, portable `.exe`)
+            - Linux x86_64 (`.deb`, `.AppImage`)
+          files: release-artifacts/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true

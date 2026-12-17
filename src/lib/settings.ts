@@ -1,10 +1,11 @@
-import type { AppSettings, FieldId, LyricsStorage } from "../types";
+import type { AppSettings, FieldId, LyricsStorage, MetadataProvider } from "../types";
 import { ALL_FIELD_IDS, isFieldId, normalizeFieldList } from "./fields";
 import { DEFAULT_RENAME_TEMPLATE } from "./rename";
 
 export const SETTINGS_STORAGE_KEY = "musicapp.settings.v1";
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  metadataProvider: "apple",
   country: "IT",
   searchLimit: 10,
   fields: [...ALL_FIELD_IDS],
@@ -76,6 +77,12 @@ function asBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
 
+function sanitizeMetadataProvider(value: unknown): MetadataProvider {
+  return value === "apple" || value === "deezer"
+    ? value
+    : DEFAULT_SETTINGS.metadataProvider;
+}
+
 function sanitizeLyricsStorage(value: unknown): LyricsStorage {
   return value === "embedded" || value === "sidecar" || value === "both"
     ? value
@@ -111,6 +118,7 @@ export function sanitizeSettings(input: unknown): AppSettings {
   const raw = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   const token = typeof raw.geniusToken === "string" ? raw.geniusToken.trim() : DEFAULT_SETTINGS.geniusToken;
   return {
+    metadataProvider: sanitizeMetadataProvider(raw.metadataProvider),
     country: sanitizeCountry(raw.country),
     searchLimit: clampNumber(raw.searchLimit, DEFAULT_SETTINGS.searchLimit, SEARCH_LIMIT_MIN, SEARCH_LIMIT_MAX),
     fields: sanitizeFields(raw.fields),

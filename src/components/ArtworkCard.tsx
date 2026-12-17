@@ -1,6 +1,7 @@
 import type { AppSettings, TrackDraft, TrackFileInfo } from "../types";
 import { formatBytes } from "../lib/format";
 import { openExternal } from "../lib/api";
+import { providerLabel, resolveProviderForUrl } from "../lib/providers";
 import {
   AlertIcon,
   ExternalLinkIcon,
@@ -26,9 +27,14 @@ export function ArtworkCard({ track, draft, settings, onToggleField, onReload }:
         .join(" · ")
     : null;
   const oldRemoved = !selected && settings.removeUnselectedTags && track.tags.hasArtwork;
+  const matchedProvider = resolveProviderForUrl(
+    selectedApple?.artworkUrl ?? artwork?.sourceUrl,
+    settings.metadataProvider,
+  );
+  const matchedProviderLabel = providerLabel(matchedProvider);
   const dimensionNote =
     artwork && (artwork.width !== settings.artworkSize || artwork.height !== settings.artworkSize)
-      ? `Apple ha restituito ${artwork.width}×${artwork.height}px invece di ${settings.artworkSize}×${settings.artworkSize}px: l'immagine viene mantenuta così com'è.`
+      ? `${matchedProviderLabel} ha restituito ${artwork.width}×${artwork.height}px invece di ${settings.artworkSize}×${settings.artworkSize}px: l'immagine viene mantenuta così com'è.`
       : null;
 
   return (
@@ -49,7 +55,7 @@ export function ArtworkCard({ track, draft, settings, onToggleField, onReload }:
             className="btn btn-ghost btn-small"
             onClick={onReload}
             disabled={artworkLoading}
-            title="Scarica di nuovo la copertina da Apple Music"
+            title={`Scarica di nuovo la copertina da ${matchedProviderLabel}`}
           >
             <RefreshIcon size={14} />
             Ricarica
@@ -71,7 +77,7 @@ export function ArtworkCard({ track, draft, settings, onToggleField, onReload }:
           <div className="artwork-state artwork-placeholder">
             <ImageIcon size={30} />
             <span>Nessuna copertina selezionata</span>
-            <small>Scegli un risultato Apple Music per scaricarla.</small>
+            <small>{`Scegli un risultato ${matchedProviderLabel} per scaricarla.`}</small>
           </div>
         )}
         {!artworkLoading && !artwork && artworkError && (
@@ -95,7 +101,7 @@ export function ArtworkCard({ track, draft, settings, onToggleField, onReload }:
               className="link-btn"
               onClick={() => void openExternal(selectedApple.trackViewUrl as string)}
             >
-              Apple Music <ExternalLinkIcon size={12} />
+              {matchedProviderLabel} <ExternalLinkIcon size={12} />
             </button>
           )}
         </div>

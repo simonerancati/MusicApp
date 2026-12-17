@@ -7,6 +7,7 @@ import type {
   ApplyTagsRequest,
   ArtworkPayload,
   GeniusLyrics,
+  MetadataProvider,
   TrackFileInfo,
 } from "../types";
 
@@ -27,16 +28,33 @@ export function scanMusicFiles(paths: string[], recursive: boolean): Promise<Tra
   return invoke<TrackFileInfo[]>("scan_music_files", { paths, recursive });
 }
 
+export function searchMetadata(
+  provider: MetadataProvider,
+  query: string,
+  country: string,
+  limit: number,
+): Promise<AppleTrack[]> {
+  return invoke<AppleTrack[]>("search_metadata", { provider, query, country, limit });
+}
+
+/** Kept for callers that explicitly target Apple Music. */
 export function searchAppleMusic(
   query: string,
   country: string,
   limit: number,
 ): Promise<AppleTrack[]> {
-  return invoke<AppleTrack[]>("search_apple_music", { query, country, limit });
+  return searchMetadata("apple", query, country, limit);
 }
 
-export function fetchArtwork(artworkUrl: string, size: number): Promise<ArtworkPayload> {
-  return invoke<ArtworkPayload>("fetch_artwork", { artworkUrl, size });
+export function fetchArtwork(
+  artworkUrl: string,
+  size: number,
+  provider?: MetadataProvider,
+): Promise<ArtworkPayload> {
+  return invoke<ArtworkPayload>(
+    "fetch_artwork",
+    provider ? { artworkUrl, size, provider } : { artworkUrl, size },
+  );
 }
 
 export function fetchGeniusLyrics(

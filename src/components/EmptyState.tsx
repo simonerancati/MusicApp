@@ -1,12 +1,15 @@
+import type { MetadataProvider } from "../types";
+import { providerLabel } from "../lib/providers";
 import { FileIcon, FolderIcon, MusicNoteIcon, SparklesIcon } from "./Icons";
 
 interface EmptyStateProps {
+  provider: MetadataProvider;
   onImportFiles: () => void;
   onImportFolders: () => void;
   disabled?: boolean;
 }
 
-export function EmptyState({ onImportFiles, onImportFolders, disabled }: EmptyStateProps) {
+export function EmptyState({ provider, onImportFiles, onImportFolders, disabled }: EmptyStateProps) {
   return (
     <div className="empty-state">
       <div className="empty-art">
@@ -14,9 +17,7 @@ export function EmptyState({ onImportFiles, onImportFolders, disabled }: EmptySt
       </div>
       <h1>Automatic tagging per la tua musica</h1>
       <p>
-        Importa file MP3 o FLAC: MusicApp legge i metadati già presenti nel file, cerca il
-        brano su Apple Music, scarica la copertina e trova il testo su Genius. Controlli tu ogni
-        modifica prima di scrivere.
+        {`Importa file MP3 o FLAC: MusicApp legge i metadati già presenti nel file, cerca il brano su ${providerLabel(provider)}, scarica la copertina e trova il testo su Genius. Controlli tu ogni modifica prima di scrivere.`}
       </p>
       <div className="empty-actions">
         <button type="button" className="btn btn-primary btn-large" onClick={onImportFiles} disabled={disabled}>

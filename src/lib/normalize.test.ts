@@ -146,6 +146,18 @@ describe("path and thumbnail helpers", () => {
     );
   });
 
+  it("rewrites Deezer cover thumbnails and leaves unknown URLs unchanged", () => {
+    expect(
+      thumbnailUrl(
+        "https://cdn-images.dzcdn.net/images/cover/abc/1000x1000-000000-80-0-0.jpg",
+        160,
+      ),
+    ).toBe("https://cdn-images.dzcdn.net/images/cover/abc/160x160-000000-80-0-0.jpg");
+    expect(thumbnailUrl("https://example.test/cover.jpg", 300)).toBe(
+      "https://example.test/cover.jpg",
+    );
+  });
+
   it("creates lrc and backup paths", () => {
     expect(lrcPathFor("/music/song.mp3")).toBe("/music/song.lrc");
     expect(lrcPathFor("/music/song")).toBe("/music/song.lrc");

@@ -41,17 +41,61 @@ describe("UI render smoke tests", () => {
     expect(html).toContain("ID3v1");
     expect(html).toContain("Rinomina automatica dei file");
     expect(html).toContain("Queen - A Night at the Opera - Bohemian Rhapsody.mp3");
+    expect(html).toContain("Provider dei metadati");
+    expect(html).toContain("Fonte dei dati");
+    expect(html).toContain("Apple Music");
+    expect(html).toContain("Deezer");
+  });
+
+  it("renders provider-specific labels when Deezer is selected", () => {
+    const settings = makeSettings({ metadataProvider: "deezer" });
+    const settingsHtml = renderToString(
+      <SettingsPanel settings={settings} onSave={noop} onClose={noop} />,
+    );
+    expect(settingsHtml).toContain("Ricerca su Deezer");
+    expect(settingsHtml).toContain("catalogo internazionale");
+    expect(settingsHtml).toContain("Dopo il match con Deezer");
+
+    const track = makeFileInfo({ title: "Bohemian Rhapsody", artist: "Queen" });
+    const draft = createDraft(track, settings);
+    const workspaceHtml = renderToString(
+      <TrackWorkspace
+        track={track}
+        draft={draft}
+        search={sampleSearch({ query: fileSearchQuery(track) })}
+        settings={settings}
+        busy={null}
+        onChangeValue={noop}
+        onToggleField={noop}
+        onSelectAllFields={noop}
+        onClearFields={noop}
+        onQueryChange={noop}
+        onSearch={noop}
+        onSelectApple={noop}
+        onAutoMatch={noop}
+        onOpenConfirm={noop}
+        onReloadArtwork={noop}
+        onFetchLyrics={noop}
+        onOpenSettings={noop}
+        onOpenAlbumChoice={noop}
+      />,
+    );
+    expect(workspaceHtml).toContain("Catalogo internazionale");
+    expect(workspaceHtml).toContain("match Deezer");
+    expect(workspaceHtml).not.toContain("Apple Music");
   });
 
   it("renders the sidebar with tracks and pending album choices", () => {
+    const settings = makeSettings();
     const track = makeFileInfo({ title: "Bohemian Rhapsody", artist: "Queen" });
-    const draft = createDraft(track, makeSettings());
+    const draft = createDraft(track, settings);
     draft.albumCandidates = [makeAppleTrack()];
     const html = renderToString(
       <TrackSidebar
         tracks={[track]}
         activePath={track.path}
         drafts={{ [track.path]: draft }}
+        settings={settings}
         busy={null}
         onSelect={noop}
         onAutoMatchAll={noop}
@@ -61,6 +105,63 @@ describe("UI render smoke tests", () => {
     expect(html).toContain("Queen");
     expect(html).toContain("Scegli");
     expect(html).toContain("Auto-match tutti");
+  });
+
+  it("shows when a matched file has no changes left to apply", () => {
+    const settings = makeSettings();
+    const track = makeFileInfo({
+      title: "Bohemian Rhapsody",
+      artist: "Queen",
+      album: "A Night at the Opera",
+      albumArtist: "Queen",
+      trackNumber: 11,
+      trackTotal: 12,
+      discNumber: 1,
+      discTotal: 1,
+      year: "1975",
+      genre: "Rock",
+      isrc: "GBUM71029604",
+      hasArtwork: true,
+      artworkMime: "image/jpeg",
+      artworkBytes: 3,
+    });
+    const draft = createDraft(track, settings);
+    draft.selectedApple = makeAppleTrack();
+    draft.artwork = {
+      dataUrl: "data:image/jpeg;base64,AAAA",
+      mime: "image/jpeg",
+      width: 1500,
+      height: 1500,
+      sourceUrl: "https://example.test/cover.jpg",
+    };
+    const unchangedHtml = renderToString(
+      <TrackSidebar
+        tracks={[track]}
+        activePath={track.path}
+        drafts={{ [track.path]: draft }}
+        settings={settings}
+        busy={null}
+        onSelect={noop}
+        onAutoMatchAll={noop}
+      />,
+    );
+    expect(unchangedHtml).toContain("Nessuna modifica");
+    expect(unchangedHtml).not.toContain(">Match<");
+
+    draft.values = { ...draft.values, title: "Different title" };
+    const changedHtml = renderToString(
+      <TrackSidebar
+        tracks={[track]}
+        activePath={track.path}
+        drafts={{ [track.path]: draft }}
+        settings={settings}
+        busy={null}
+        onSelect={noop}
+        onAutoMatchAll={noop}
+      />,
+    );
+    expect(changedHtml).toContain(">Match<");
+    expect(changedHtml).not.toContain("Nessuna modifica");
   });
 
   it("renders the workspace with metadata, artwork, lyrics and search panels", () => {

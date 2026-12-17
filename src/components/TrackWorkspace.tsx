@@ -9,6 +9,7 @@ import type {
   TrackFileInfo,
 } from "../types";
 import { formatBytes } from "../lib/format";
+import { providerLabel } from "../lib/providers";
 import { MetadataForm } from "./MetadataForm";
 import { LyricsCard } from "./LyricsCard";
 import { ArtworkCard } from "./ArtworkCard";
@@ -86,7 +87,7 @@ export function TrackWorkspace({
             className="btn btn-secondary"
             onClick={onAutoMatch}
             disabled={busy != null}
-            title="Cerca su Apple Music usando i metadati del file e applica il match migliore"
+            title={`Cerca su ${providerLabel(settings.metadataProvider)} usando i metadati del file e applica il match migliore`}
           >
             {busy?.cancelable ? <SpinnerIcon size={15} /> : <SparklesIcon size={15} />}
             Match automatico

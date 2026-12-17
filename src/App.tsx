@@ -13,6 +13,7 @@ import { ALL_FIELD_IDS, normalizeFieldList } from "./lib/fields";
 import { loadSettings, saveSettings } from "./lib/settings";
 import { analyzeAppleCandidates } from "./lib/matching";
 import { appleValues, fileSearchQuery, mergeAppleValues } from "./lib/normalize";
+import { providerLabel, resolveProviderForUrl } from "./lib/providers";
 import {
   buildTrackPlan,
   createDraft,
@@ -27,7 +28,7 @@ import {
   pickAudioFiles,
   pickMusicFolders,
   scanMusicFiles,
-  searchAppleMusic,
+  searchMetadata,
 } from "./lib/api";
 import { TrackSidebar } from "./components/TrackSidebar";
 import { TrackWorkspace } from "./components/TrackWorkspace";
@@ -184,7 +185,12 @@ export default function App() {
     });
     try {
       const cfg = settingsRef.current;
-      const results = await searchAppleMusic(trimmed, cfg.country, cfg.searchLimit);
+      const results = await searchMetadata(
+        cfg.metadataProvider,
+        trimmed,
+        cfg.country,
+        cfg.searchLimit,
+      );
       if (searchRequestRef.current[path] !== requestId) {
         return;
       }
@@ -281,7 +287,15 @@ export default function App() {
       albumCandidates: [],
     });
 
-    const artworkPromise = fetchArtwork(appleTrack.artworkUrl, cfg.artworkSize)
+    const artworkProvider = resolveProviderForUrl(
+      appleTrack.artworkUrl,
+      cfg.metadataProvider,
+    );
+    const artworkPromise = fetchArtwork(
+      appleTrack.artworkUrl,
+      cfg.artworkSize,
+      artworkProvider,
+    )
       .then((payload) => {
         const draft = draftsRef.current[path];
         if (draft && draft.selectedApple === appleTrack) {
@@ -345,7 +359,7 @@ export default function App() {
     const artist = draft.values.artist.trim();
     if (!title && !artist) {
       patchDraft(path, {
-        lyricsError: "Titolo e artista sono vuoti: inseriscili o scegli un match Apple Music.",
+        lyricsError: `Titolo e artista sono vuoti: inseriscili o scegli un match ${providerLabel(cfg.metadataProvider)}.`,
       });
       return;
     }
@@ -398,7 +412,12 @@ export default function App() {
     }
     patchDraft(path, { artworkLoading: true, artworkError: null });
     try {
-      const payload = await fetchArtwork(appleTrack.artworkUrl, settingsRef.current.artworkSize);
+      const cfg = settingsRef.current;
+      const payload = await fetchArtwork(
+        appleTrack.artworkUrl,
+        cfg.artworkSize,
+        resolveProviderForUrl(appleTrack.artworkUrl, cfg.metadataProvider),
+      );
       const current = draftsRef.current[path];
       if (current && current.selectedApple === appleTrack) {
         patchDraft(path, { artwork: payload, artworkLoading: false, artworkError: null });
@@ -437,7 +456,7 @@ export default function App() {
     }
     patchDraft(path, {
       albumCandidates: [],
-      autoMatchError: "Nessun risultato Apple Music pertinente per questo brano.",
+      autoMatchError: `Nessun risultato ${providerLabel(settingsRef.current.metadataProvider)} pertinente per questo brano.`,
     });
     return "none";
   };
@@ -489,7 +508,12 @@ export default function App() {
 
       try {
         const cfg = settingsRef.current;
-        const results = await searchAppleMusic(query, cfg.country, cfg.searchLimit);
+        const results = await searchMetadata(
+          cfg.metadataProvider,
+          query,
+          cfg.country,
+          cfg.searchLimit,
+        );
         const currentSearch = searchStatesRef.current[path];
         if (currentSearch && currentSearch.query === query) {
           setSearchFor(path, { query, results, loading: false, error: null, searched: true });
@@ -542,7 +566,10 @@ export default function App() {
         failed > 0 && matched === 0 && ambiguous.length === 0 ? "error" : "success",
       );
     } else if (matched === 1) {
-      showToast("Match Apple Music applicato.", "success");
+      showToast(
+        `Match ${providerLabel(settingsRef.current.metadataProvider)} applicato.`,
+        "success",
+      );
     } else if (ambiguous.length === 0 && failed === 1) {
       const message = draftsRef.current[paths[0]]?.autoMatchError;
       showToast(message ?? "Nessun match automatico trovato.", "error");
@@ -805,7 +832,7 @@ export default function App() {
           </div>
           <div>
             <div className="brand-name">MusicApp</div>
-            <div className="brand-sub">Apple Music · Genius</div>
+            <div className="brand-sub">{providerLabel(settings.metadataProvider)} · Genius</div>
           </div>
         </div>
         <div className="spacer" />
@@ -855,6 +882,7 @@ export default function App() {
           tracks={tracks}
           activePath={activePath}
           drafts={drafts}
+          settings={settings}
           busy={busy}
           onSelect={(path) => focusTrack(path)}
           onAutoMatchAll={handleAutoMatchAll}
@@ -884,6 +912,7 @@ export default function App() {
             />
           ) : (
             <EmptyState
+              provider={settings.metadataProvider}
               onImportFiles={() => void handleImport("files")}
               onImportFolders={() => void handleImport("folders")}
               disabled={busy != null}

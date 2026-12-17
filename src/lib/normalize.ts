@@ -75,8 +75,8 @@ export function initialValues(track: TrackFileInfo): TagValues {
 }
 
 /**
- * Query string for Apple Music, built only from the metadata already inside
- * the file (title and artist tags).
+ * Query string for the metadata provider, built only from the metadata already
+ * inside the file (title and artist tags).
  */
 export function fileSearchQuery(track: TrackFileInfo): string {
   return buildSearchQuery({
@@ -107,9 +107,9 @@ function optionalText(value: string | null | undefined): string | undefined {
 }
 
 /**
- * Values that Apple Music can provide for a track. Fields Apple cannot fill
- * (composer, comment, lyrics) are intentionally omitted so they keep their
- * current value.
+ * Values that a metadata provider can provide for a track. Fields the
+ * provider cannot fill (composer, comment, lyrics) are intentionally omitted
+ * so they keep their current value.
  */
 export function appleValues(
   track: AppleTrack,
@@ -155,10 +155,19 @@ export function mergeAppleValues(current: TagValues, apple: Partial<TagValues>):
   return next;
 }
 
-/** Rewrite an Apple artwork URL to a smaller square thumbnail for the results list. */
+/**
+ * Rewrite an Apple Music or Deezer artwork URL to a smaller square thumbnail
+ * for the results list.
+ */
 export function thumbnailUrl(artworkUrl: string, size = 200): string {
-  const replaced = artworkUrl.replace(/(\d+)x(\d+)bb(\.\w+)(\?.*)?$/, `${size}x${size}bb$3$4`);
-  return replaced;
+  const apple = artworkUrl.replace(/(\d+)x(\d+)bb(\.\w+)(\?.*)?$/, `${size}x${size}bb$3$4`);
+  if (apple !== artworkUrl) {
+    return apple;
+  }
+  return artworkUrl.replace(
+    /\/(\d+)x(\d+)(-\d+-\d+-\d+-\d+\.\w+)(\?.*)?$/,
+    `/${size}x${size}$3$4`,
+  );
 }
 
 export function lrcPathFor(audioPath: string): string {

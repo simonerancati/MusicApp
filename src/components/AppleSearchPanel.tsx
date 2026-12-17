@@ -7,6 +7,7 @@ import {
   rankAppleTracks,
 } from "../lib/matching";
 import { normalizeAlbumName, thumbnailUrl } from "../lib/normalize";
+import { providerLabel, providerUsesCountry } from "../lib/providers";
 import { formatDuration } from "../lib/format";
 import { AlertIcon, CheckIcon, SearchIcon, SpinnerIcon } from "./Icons";
 
@@ -40,13 +41,23 @@ export function AppleSearchPanel({
     onSearch();
   };
 
+  const provider = settings.metadataProvider;
+  const label = providerLabel(provider);
+  const usesCountry = providerUsesCountry(provider);
+
   return (
     <section className="card search-card">
       <header className="card-head card-head-compact">
         <div>
-          <h2>Apple Music</h2>
+          <h2>{label}</h2>
           <p className="card-sub">
-            Store <strong>{settings.country}</strong> · ricerca con i metadati del file
+            {usesCountry ? (
+              <>
+                Store <strong>{settings.country}</strong> · ricerca con i metadati del file
+              </>
+            ) : (
+              <>Catalogo internazionale · ricerca con i metadati del file</>
+            )}
           </p>
         </div>
       </header>
@@ -59,7 +70,7 @@ export function AppleSearchPanel({
             value={search.query}
             onChange={(event) => onQueryChange(event.target.value)}
             placeholder="Titolo e artista"
-            aria-label="Cerca su Apple Music"
+            aria-label={`Cerca su ${label}`}
             spellCheck={false}
             autoComplete="off"
           />
@@ -78,7 +89,7 @@ export function AppleSearchPanel({
         {search.loading && (
           <div className="search-state">
             <SpinnerIcon size={20} />
-            <span>Ricerca su Apple Music…</span>
+            <span>{`Ricerca su ${label}…`}</span>
           </div>
         )}
         {!search.loading && search.error && (
@@ -90,7 +101,11 @@ export function AppleSearchPanel({
         {!search.loading && !search.error && search.searched && ranked.length === 0 && (
           <div className="search-state">
             <span>Nessun risultato trovato.</span>
-            <small>Prova a modificare la query o controlla il paese dello store.</small>
+            <small>
+              {usesCountry
+                ? "Prova a modificare la query o controlla il paese dello store."
+                : "Prova a modificare la query o il titolo/artista del file."}
+            </small>
           </div>
         )}
         {!search.loading && !search.error && !search.searched && ranked.length === 0 && (

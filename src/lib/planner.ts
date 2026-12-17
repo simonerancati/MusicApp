@@ -16,6 +16,7 @@ import {
 import { formatBytes, truncateText } from "./format";
 import { backupPathFor, initialValues, lrcPathFor, pathWithFileName } from "./normalize";
 import { buildRenameFileName } from "./rename";
+import { providerLabel } from "./providers";
 
 export type PreviewKind = "write" | "remove" | "artwork" | "sidecar" | "rename";
 
@@ -55,6 +56,42 @@ export function createDraft(track: TrackFileInfo, settings: AppSettings): TrackD
     autoMatchError: null,
     albumCandidates: [],
   };
+}
+
+/** Byte length of a data URL payload, or null when it cannot be decoded. */
+function dataUrlByteLength(dataUrl: string): number | null {
+  const comma = dataUrl.indexOf(",");
+  if (comma < 0) {
+    return null;
+  }
+  const meta = dataUrl.slice(0, comma);
+  const payload = dataUrl.slice(comma + 1);
+  if (/;base64$/i.test(meta)) {
+    const clean = payload.replace(/\s+/g, "");
+    if (!clean || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean) || clean.length % 4 !== 0) {
+      return null;
+    }
+    const padding = clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0;
+    return (clean.length * 3) / 4 - padding;
+  }
+  try {
+    return new TextEncoder().encode(decodeURIComponent(payload)).length;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the downloaded artwork has the same MIME type and byte size as the file's tag. */
+function artworkMatchesExisting(
+  track: TrackFileInfo,
+  artwork: { dataUrl: string; mime: string },
+): boolean {
+  return (
+    track.tags.hasArtwork &&
+    track.tags.artworkMime === artwork.mime &&
+    track.tags.artworkBytes != null &&
+    track.tags.artworkBytes === dataUrlByteLength(artwork.dataUrl)
+  );
 }
 
 function trimValues(values: TagValues): TagValues {
@@ -260,17 +297,19 @@ export function buildTrackPlan(
             .filter(Boolean)
             .join(", ")
         : "";
-      changes.push({
-        field: "artwork",
-        label: "Copertina",
-        before: track.tags.hasArtwork ? `Copertina attuale (${currentDetails})` : "Nessuna copertina",
-        after: `${artwork.width}×${artwork.height}px (${artwork.mime})`,
-        kind: "artwork",
-      });
+      if (!artworkMatchesExisting(track, artwork)) {
+        changes.push({
+          field: "artwork",
+          label: "Copertina",
+          before: track.tags.hasArtwork ? `Copertina attuale (${currentDetails})` : "Nessuna copertina",
+          after: `${artwork.width}×${artwork.height}px (${artwork.mime})`,
+          kind: "artwork",
+        });
+      }
       writtenCount += 1;
     } else {
       errors.push(
-        "Copertina selezionata ma non ancora scaricata. Scegli un risultato Apple Music o deseleziona il campo Copertina.",
+        `Copertina selezionata ma non ancora scaricata. Scegli un risultato ${providerLabel(settings.metadataProvider)} o deseleziona il campo Copertina.`,
       );
     }
   } else if (settings.removeUnselectedTags && track.tags.hasArtwork) {
