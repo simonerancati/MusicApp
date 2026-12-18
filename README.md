@@ -18,16 +18,30 @@ Every change is previewed and confirmed before anything is written to disk.
   relevance; Deezer uses its international catalogue and enriches the first
   results with track details (track/disc numbers, release date, album artist,
   genre, track total).
+- **Sidebar keyboard navigation**: `↑` / `↓` select the previous/next track of
+  the filtered sidebar list (no page scrolling), focus the new track and scroll
+  it into view. Arrow keys keep their normal behavior while typing in input
+  fields and while a dialog is open.
 - **Auto-match** ranks relevant provider results by:
+  - **albums before singles** (album releases are always listed first in search
+    results and preferred by auto-match);
   - title/artist similarity (accent- and case-insensitive);
   - exclusion of live/remix/karaoke/cover variants unless the file metadata
     itself carries that qualifier;
   - **Explicit** preference (configurable);
   - **Deluxe edition** preference (configurable).
+- **Apple Music search fallback**: if Apple's combined `title artist` search
+  returns no pertinent result (some new releases and deep album tracks are not
+  in the search index), MusicApp retries with the artist's discography via the
+  iTunes `lookup` endpoint (plus a title-only search), and as a last resort
+  repeats the search in the US store. Manual free-text queries are split by
+  trying the trailing words as the artist name.
 - **Multiple albums for the same song?** Auto-match never guesses: it queues the
   track in an **album chooser** grouped by album (editions of the same album are
   variants of one card, best variant pre-selected). You pick the album; skipped
-  tracks can be reopened from the track banner.
+  tracks can be reopened from the track banner. **Singles are never offered in
+  the album chooser**: when only singles exist for a track, auto-match picks the
+  best-ranked single directly.
 - **Singles**: Apple's `- Single` / `– Single` suffix is stripped from the album
   name (configurable).
 - **Various Artists**: optional setting to write `Various Artists` in the Album
@@ -173,12 +187,14 @@ Actions workflow on every push and attached to the GitHub Release:
 1. **Import** files or a folder. Each file is read with its existing tags.
 2. Selecting a track fills the editor from the embedded tags and, if enabled,
    runs a search on the selected provider using **title + artist from the
-   tags**.
+   tags**. If Apple Music finds nothing, the app automatically retries with the
+   artist's discography and a title-only search before giving up.
 3. Pick a provider result, or press **Match automatico**:
    - one album group → the preferred version (Explicit / Deluxe when enabled)
      is applied and artwork is downloaded;
    - several album groups → the **album chooser** opens (a queue in batch
-     auto-match);
+     auto-match); singles are excluded from the chooser;
+   - only singles → the best-ranked single is applied without opening a chooser;
    - no relevant result or missing title tag → a clear message is shown instead
      of guessing.
 4. Fetch lyrics manually from the lyrics panel, or let them be fetched
@@ -257,7 +273,7 @@ artwork, lyrics and all other fields.
 ## Architecture
 
 - `src-tauri/src/`
-  - `apple.rs` — iTunes Search API client and `{size}x{size}bb` artwork URL rewrite.
+  - `apple.rs` — iTunes Search/Lookup API client (combined search, artist-discography and title-only fallbacks, cross-store retry, `{size}x{size}bb` artwork URL rewrite).
   - `deezer.rs` — public Deezer API client (`/search`), track/album detail enrichment and Deezer CDN artwork URL rewrite.
   - `providers.rs` — provider selection/dispatch for search and artwork URLs.
   - `artwork.rs` — provider-aware artwork download (raw bytes kept as returned), data-URL helpers, JPEG/PNG validation.
@@ -268,8 +284,9 @@ artwork, lyrics and all other fields.
 - `src/`
   - `App.tsx` — application state, import, search, auto-match queues, lyrics/artwork fetching, apply flow and path updates after rename.
   - `lib/normalize.ts` — tag-based query, provider value mapping, `- Single` normalization, Various Artists detection, thumbnail/path helpers.
-  - `lib/matching.ts` — relevance filtering, explicit/deluxe preference, album grouping and auto-match analysis.
+  - `lib/matching.ts` — relevance filtering, explicit/deluxe preference, album-over-single preference, album grouping and auto-match analysis.
   - `lib/providers.ts` — provider labels, options and URL-based provider detection.
+  - `lib/navigation.ts` — sidebar keyboard navigation helper (`↑`/`↓` previous/next track, guards text fields).
   - `lib/rename.ts` — rename template rendering and filename sanitisation/truncation.
   - `lib/planner.ts` — builds the exact `ApplyTagsRequest` plus preview changes/errors/removals/rename conflicts, including unchanged-artwork detection used by the sidebar.
   - `lib/fields.ts`, `lib/settings.ts`, `lib/api.ts`, `lib/format.ts` — field definitions, persisted settings, Tauri wrappers, formatting.

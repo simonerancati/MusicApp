@@ -1,7 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AppSettings, BatchProgress, TrackDraft, TrackFileInfo } from "../types";
 import { AlertIcon, SearchIcon, SparklesIcon, SpinnerIcon } from "./Icons";
 import { formatBytes } from "../lib/format";
+import {
+  adjacentTrackPath,
+  arrowNavigationDirection,
+  isEditableTarget,
+  type TrackNavigationDirection,
+} from "../lib/navigation";
 import { buildTrackPlan } from "../lib/planner";
 
 interface TrackSidebarProps {
@@ -24,6 +30,7 @@ export function TrackSidebar({
   onAutoMatchAll,
 }: TrackSidebarProps) {
   const [filter, setFilter] = useState("");
+  const listRef = useRef<HTMLDivElement>(null);
 
   const pendingCount = useMemo(
     () =>
@@ -54,6 +61,42 @@ export function TrackSidebar({
       return haystack.includes(needle);
     });
   }, [tracks, drafts, filter]);
+
+  const navigateTracks = (direction: TrackNavigationDirection): boolean => {
+    if (filtered.length === 0) {
+      return false;
+    }
+    const paths = filtered.map((track) => track.path);
+    const nextPath = adjacentTrackPath(paths, activePath, direction);
+    if (!nextPath) {
+      return false;
+    }
+    const nextIndex = paths.indexOf(nextPath);
+    onSelect(nextPath);
+    const button = listRef.current?.querySelectorAll<HTMLButtonElement>(".track-item")[nextIndex];
+    button?.focus();
+    button?.scrollIntoView?.({ block: "nearest" });
+    return true;
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      const direction = arrowNavigationDirection(event);
+      if (!direction || event.defaultPrevented || isEditableTarget(event.target)) {
+        return;
+      }
+      // Never change the selected track while a modal (settings, chooser,
+      // confirmation) is open.
+      if (document.querySelector('[role="dialog"]')) {
+        return;
+      }
+      if (navigateTracks(direction)) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   return (
     <aside className="sidebar">
@@ -87,7 +130,12 @@ export function TrackSidebar({
         </div>
       </div>
 
-      <div className="track-list" role="list">
+      <div
+        className="track-list"
+        role="list"
+        aria-label="Elenco brani: freccia su e giù per cambiare brano"
+        ref={listRef}
+      >
         {tracks.length === 0 && (
           <div className="sidebar-empty">
             <p>Nessun brano importato.</p>

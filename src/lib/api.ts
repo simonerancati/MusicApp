@@ -33,8 +33,17 @@ export function searchMetadata(
   query: string,
   country: string,
   limit: number,
+  title = "",
+  artist = "",
 ): Promise<AppleTrack[]> {
-  return invoke<AppleTrack[]>("search_metadata", { provider, query, country, limit });
+  return invoke<AppleTrack[]>("search_metadata", {
+    provider,
+    query,
+    country,
+    limit,
+    title,
+    artist,
+  });
 }
 
 /** Kept for callers that explicitly target Apple Music. */

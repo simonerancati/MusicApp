@@ -96,10 +96,21 @@ pub async fn search_metadata(
     query: String,
     country: String,
     limit: u32,
+    title: Option<String>,
+    artist: Option<String>,
     client: State<'_, ApiClient>,
 ) -> Result<Vec<MetadataTrack>, String> {
     let provider = MetadataProvider::parse(&provider)?;
-    search_provider(&client.0, provider, &query, &country, limit).await
+    search_provider(
+        &client.0,
+        provider,
+        &query,
+        &country,
+        limit,
+        title.as_deref(),
+        artist.as_deref(),
+    )
+    .await
 }
 
 /// Kept for backwards compatibility with older frontends/scripts.

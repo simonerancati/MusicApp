@@ -5,6 +5,7 @@ import {
   isCleanedTrack,
   isDeluxeTrack,
   isExplicitTrack,
+  isSingleTrack,
   variantLabel,
 } from "../lib/matching";
 import {
@@ -40,9 +41,14 @@ export function AlbumChoiceModal({
   onSkip,
   onCloseAll,
 }: AlbumChoiceModalProps) {
+  // The chooser is only for albums: singles are never offered here.
+  const albumCandidates = useMemo(
+    () => candidates.filter((track) => !isSingleTrack(track)),
+    [candidates],
+  );
   const groups = useMemo(
-    () => groupAppleTracksByAlbum(candidates, settings),
-    [candidates, settings],
+    () => groupAppleTracksByAlbum(albumCandidates, settings),
+    [albumCandidates, settings],
   );
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [selectedTrack, setSelectedTrack] = useState<AppleTrack | null>(null);
@@ -107,8 +113,6 @@ export function AlbumChoiceModal({
           const shown = active && selectedTrack ? selectedTrack : group.tracks[0];
           const albumRaw = shown.album.trim();
           const albumDisplay = settings.stripSingleSuffix ? normalizeAlbumName(albumRaw) : albumRaw;
-          const wasSingle =
-            settings.stripSingleSuffix && albumDisplay !== albumRaw && /single/i.test(albumRaw);
           const deluxe = isDeluxeTrack(shown);
           const explicit = isExplicitTrack(shown);
           const cleaned = isCleanedTrack(shown);
@@ -150,7 +154,6 @@ export function AlbumChoiceModal({
                   {deluxe && <span className="badge badge-accent badge-tiny">Deluxe</span>}
                   {explicit && <span className="badge badge-warning badge-tiny">Explicit</span>}
                   {cleaned && <span className="badge badge-neutral badge-tiny">Clean</span>}
-                  {wasSingle && <span className="badge badge-neutral badge-tiny">Singolo</span>}
                   {settings.useVariousArtistsForMultiArtistAlbums && isMultiArtistAlbum(shown) && (
                     <span
                       className="badge badge-info badge-tiny"

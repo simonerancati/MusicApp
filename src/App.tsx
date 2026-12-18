@@ -12,7 +12,7 @@ import type {
 import { ALL_FIELD_IDS, normalizeFieldList } from "./lib/fields";
 import { loadSettings, saveSettings } from "./lib/settings";
 import { analyzeAppleCandidates } from "./lib/matching";
-import { appleValues, fileSearchQuery, mergeAppleValues } from "./lib/normalize";
+import { appleValues, buildSearchQuery, fileSearchQuery, mergeAppleValues } from "./lib/normalize";
 import { providerLabel, resolveProviderForUrl } from "./lib/providers";
 import {
   buildTrackPlan,
@@ -185,11 +185,21 @@ export default function App() {
     });
     try {
       const cfg = settingsRef.current;
+      const draft = draftsRef.current[path];
+      const track = tracksRef.current.find((candidate) => candidate.path === path);
+      const title = draft?.values.title.trim() || track?.tags.title?.trim() || "";
+      const artist = draft?.values.artist.trim() || track?.tags.artist?.trim() || "";
+      // Only use title/artist hints when the query is the auto-built
+      // "title artist" one; a manually typed query is split by the backend.
+      const autoQuery = buildSearchQuery({ title, artist });
+      const useHints = trimmed.toLowerCase() === autoQuery.toLowerCase();
       const results = await searchMetadata(
         cfg.metadataProvider,
         trimmed,
         cfg.country,
         cfg.searchLimit,
+        useHints ? title : "",
+        useHints ? artist : "",
       );
       if (searchRequestRef.current[path] !== requestId) {
         return;
@@ -513,6 +523,8 @@ export default function App() {
           query,
           cfg.country,
           cfg.searchLimit,
+          title,
+          track.tags.artist?.trim() ?? "",
         );
         const currentSearch = searchStatesRef.current[path];
         if (currentSearch && currentSearch.query === query) {

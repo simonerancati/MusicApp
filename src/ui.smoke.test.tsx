@@ -105,6 +105,7 @@ describe("UI render smoke tests", () => {
     expect(html).toContain("Queen");
     expect(html).toContain("Scegli");
     expect(html).toContain("Auto-match tutti");
+    expect(html).toContain("freccia su e giù");
   });
 
   it("shows when a matched file has no changes left to apply", () => {
@@ -307,5 +308,29 @@ describe("UI render smoke tests", () => {
     expect(html).toContain("Usa questo album");
     expect(html).toContain("Salta questo brano");
     expect(html).toContain("Ancora 1 brano da scegliere dopo questo.");
+  });
+
+  it("never lists single releases in the album chooser", () => {
+    const candidates = [
+      makeAppleTrack({ collectionId: 1, album: "A Night At The Opera" }),
+      makeAppleTrack({ collectionId: 2, album: "Single Release - Single" }),
+      makeAppleTrack({ collectionId: 3, album: "Single Release (Single)" }),
+    ];
+    const html = renderToString(
+      <AlbumChoiceModal
+        fileName="01 - Queen - Bohemian Rhapsody.mp3"
+        songTitle="Bohemian Rhapsody"
+        songArtist="Queen"
+        candidates={candidates}
+        settings={makeSettings()}
+        remaining={1}
+        onChoose={noop}
+        onSkip={noop}
+        onCloseAll={noop}
+      />,
+    );
+    expect(html).toContain("A Night At The Opera");
+    expect(html).not.toContain("Single Release");
+    expect(html).not.toContain("Singolo");
   });
 });

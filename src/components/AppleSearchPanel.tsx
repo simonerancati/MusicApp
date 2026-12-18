@@ -116,7 +116,8 @@ export function AppleSearchPanel({
         )}
         {ranked.length > 0 && (
           <div className="results-meta">
-            {ranked.length} {ranked.length === 1 ? "risultato" : "risultati"} · Explicit/Deluxe in cima
+            {ranked.length} {ranked.length === 1 ? "risultato" : "risultati"} · album prima
+            dei singoli · Explicit/Deluxe in cima
           </div>
         )}
         {ranked.map((result, index) => {

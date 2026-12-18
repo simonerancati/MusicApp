@@ -146,6 +146,19 @@ export function isExplicitTrack(track: AppleTrack): boolean {
   return track.explicit?.trim().toLowerCase() === "explicit";
 }
 
+/**
+ * Whether the track belongs to a single release. Apple names singles
+ * "<title> - Single"; providers without that suffix (e.g. Deezer) report
+ * `trackTotal: 1` for one-track singles. Singles are still valid matches, but
+ * albums are preferred and they are never offered in the album chooser.
+ */
+export function isSingleTrack(track: AppleTrack): boolean {
+  if (track.trackTotal === 1) {
+    return true;
+  }
+  return /(?:^|[\s\-\u2013\u2014(])single\)?\s*$/i.test(track.album.trim());
+}
+
 export function isCleanedTrack(track: AppleTrack): boolean {
   return track.explicit?.trim().toLowerCase() === "cleaned";
 }
@@ -195,7 +208,7 @@ export function scoreAppleTrack(track: AppleTrack, title: string, artist: string
   return score;
 }
 
-/** Sort search results with the best match first, preferring explicit/deluxe versions. */
+/** Sort search results with the best match first, preferring albums over singles and explicit/deluxe versions. */
 export function rankAppleTracks(
   tracks: AppleTrack[],
   title: string,
@@ -208,7 +221,10 @@ export function rankAppleTracks(
       index,
       score: scoreAppleTrack(track, title, artist) + versionPreferenceScore(track, settings),
     }))
-    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .sort((a, b) => {
+      const singleOrder = Number(isSingleTrack(a.track)) - Number(isSingleTrack(b.track));
+      return singleOrder || b.score - a.score || a.index - b.index;
+    })
     .map((entry) => entry.track);
 }
 
@@ -263,8 +279,11 @@ export interface AppleCandidateAnalysis {
 
 /**
  * Decide what auto-match should do with Apple's search results:
+ * - albums are preferred over singles: singles are ignored as long as at
+ *   least one album version exists;
  * - one album (possibly several editions): pick the preferred explicit/deluxe version;
- * - several albums: do not choose, the UI must ask the user.
+ * - several albums: do not choose, the UI must ask the user;
+ * - only singles: never open the album chooser, pick the best-ranked single.
  */
 export function analyzeAppleCandidates(
   results: AppleTrack[],
@@ -273,19 +292,27 @@ export function analyzeAppleCandidates(
   settings: AppSettings,
 ): AppleCandidateAnalysis {
   const relevant = results.filter((track) => isRelevantAppleTrack(track, title, artist));
-  const groups = groupAppleTracksByAlbum(relevant, settings);
+  const albums = relevant.filter((track) => !isSingleTrack(track));
+  const candidates = albums.length > 0 ? albums : relevant;
+  const groups = groupAppleTracksByAlbum(candidates, settings);
   if (groups.length === 0) {
-    return { relevant, groups, choice: null, needsChoice: false };
+    return { relevant: candidates, groups, choice: null, needsChoice: false };
   }
   if (groups.length === 1) {
     return {
-      relevant,
+      relevant: candidates,
       groups,
       choice: pickPreferredAppleTrack(groups[0].tracks, settings),
       needsChoice: false,
     };
   }
-  return { relevant, groups, choice: null, needsChoice: true };
+  if (albums.length === 0) {
+    // Several single releases: avoid a chooser full of singles and take the
+    // best-scored one directly.
+    const [choice] = rankAppleTracks(candidates, title, artist, settings);
+    return { relevant: candidates, groups, choice: choice ?? null, needsChoice: false };
+  }
+  return { relevant: candidates, groups, choice: null, needsChoice: true };
 }
 
 /** Short label describing an album variant (Explicit, Deluxe, etc.). */

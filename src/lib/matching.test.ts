@@ -8,6 +8,7 @@ import {
   isDeluxeTrack,
   isExplicitTrack,
   isRelevantAppleTrack,
+  isSingleTrack,
   pickPreferredAppleTrack,
   rankAppleTracks,
   variantLabel,
@@ -148,6 +149,64 @@ describe("explicit and deluxe preferences", () => {
     });
     const ranked = rankAppleTracks([standard, explicitDeluxe], "Blinding Lights", "The Weeknd", settings);
     expect(ranked[0]).toBe(explicitDeluxe);
+  });
+});
+
+describe("albums versus singles", () => {
+  it("detects Apple-style single releases by album name", () => {
+    expect(isSingleTrack(makeAppleTrack({ album: "Old Fashioned - Single" }))).toBe(true);
+    expect(isSingleTrack(makeAppleTrack({ album: "Old Fashioned (Single)" }))).toBe(true);
+    expect(isSingleTrack(makeAppleTrack({ album: "Florescence" }))).toBe(false);
+    expect(isSingleTrack(makeAppleTrack({ album: "Single Ladies" }))).toBe(false);
+    expect(isSingleTrack(makeAppleTrack({ album: "Worst of You", trackTotal: 1 }))).toBe(true);
+    expect(isSingleTrack(makeAppleTrack({ album: "Florescence", trackTotal: 15 }))).toBe(false);
+  });
+
+  it("lists albums before singles in search results", () => {
+    const single = makeAppleTrack({
+      trackId: 1,
+      collectionId: 1,
+      album: "Bohemian Rhapsody - Single",
+    });
+    const album = makeAppleTrack({ trackId: 2, collectionId: 2, album: "A Night At The Opera" });
+    const ranked = rankAppleTracks([single, album], "Bohemian Rhapsody", "Queen", settings);
+    expect(ranked[0]).toBe(album);
+    expect(ranked[1]).toBe(single);
+  });
+
+  it("auto-matches the album and ignores the single when both exist", () => {
+    const single = makeAppleTrack({
+      collectionId: 10,
+      album: "Bohemian Rhapsody - Single",
+    });
+    const album = makeAppleTrack({ collectionId: 11, album: "A Night At The Opera" });
+    const analysis = analyzeAppleCandidates(
+      [single, album],
+      "Bohemian Rhapsody",
+      "Queen",
+      settings,
+    );
+    expect(analysis.needsChoice).toBe(false);
+    expect(analysis.choice?.collectionId).toBe(11);
+    expect(analysis.relevant.every((track) => !isSingleTrack(track))).toBe(true);
+  });
+
+  it("never opens the chooser for singles only and picks the best one", () => {
+    const plain = makeAppleTrack({ collectionId: 20, album: "Greatest Hits - Single" });
+    const explicit = makeAppleTrack({
+      collectionId: 21,
+      album: "Bohemian Rhapsody - Single",
+      explicit: "explicit",
+    });
+    const analysis = analyzeAppleCandidates(
+      [plain, explicit],
+      "Bohemian Rhapsody",
+      "Queen",
+      makeSettings({ preferExplicit: true }),
+    );
+    expect(analysis.groups).toHaveLength(2);
+    expect(analysis.needsChoice).toBe(false);
+    expect(analysis.choice?.collectionId).toBe(21);
   });
 });
 

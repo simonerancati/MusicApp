@@ -30,15 +30,20 @@ impl MetadataProvider {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn search_metadata(
     client: &Client,
     provider: MetadataProvider,
     query: &str,
     country: &str,
     limit: u32,
+    title: Option<&str>,
+    artist: Option<&str>,
 ) -> Result<Vec<MetadataTrack>, String> {
     match provider {
-        MetadataProvider::Apple => apple::search_apple_music(client, query, country, limit).await,
+        MetadataProvider::Apple => {
+            apple::search_apple_music_with_hints(client, query, country, limit, title, artist).await
+        }
         MetadataProvider::Deezer => deezer::search_deezer(client, query, limit).await,
     }
 }
