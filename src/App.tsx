@@ -30,12 +30,25 @@ import {
   scanMusicFiles,
   searchMetadata,
 } from "./lib/api";
+import {
+  checkForAppUpdate,
+  closeAppUpdate,
+  createInitialUpdateState,
+  installAppUpdate,
+  isUpdateBusy,
+  isUpdateSupported,
+  loadCurrentVersion,
+  relaunchApp,
+  type AppUpdate,
+  type AppUpdateState,
+} from "./lib/updater";
 import { TrackSidebar } from "./components/TrackSidebar";
 import { TrackWorkspace } from "./components/TrackWorkspace";
 import { EmptyState } from "./components/EmptyState";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { AlbumChoiceModal } from "./components/AlbumChoiceModal";
+import { UpdateBanner } from "./components/UpdateBanner";
 import {
   CheckIcon,
   CloseIcon,
@@ -92,10 +105,24 @@ export default function App() {
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [updateState, setUpdateState] = useState<AppUpdateState>(() =>
+    createInitialUpdateState(),
+  );
+  const updateStateRef = useRef(updateState);
+  const pendingUpdateRef = useRef<AppUpdate | null>(null);
+  const updateCheckSeqRef = useRef(0);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
+
   useEffect(() => {
     return () => {
       if (toastTimerRef.current != null) {
         window.clearTimeout(toastTimerRef.current);
+      }
+      updateCheckSeqRef.current += 1;
+      if (pendingUpdateRef.current) {
+        void closeAppUpdate(pendingUpdateRef.current);
+        pendingUpdateRef.current = null;
       }
     };
   }, []);
@@ -107,6 +134,172 @@ export default function App() {
     }
     toastTimerRef.current = window.setTimeout(() => setToast(null), 5200);
   };
+
+  const patchUpdateState = (
+    patch: Partial<AppUpdateState> | ((previous: AppUpdateState) => AppUpdateState),
+  ) => {
+    const next =
+      typeof patch === "function" ? patch(updateStateRef.current) : { ...updateStateRef.current, ...patch };
+    updateStateRef.current = next;
+    setUpdateState(next);
+  };
+
+  const runUpdateCheck = async (manual: boolean) => {
+    if (!isUpdateSupported()) {
+      if (manual) {
+        showToast("Gli aggiornamenti automatici sono disponibili solo nell'app desktop.", "info");
+      }
+      return;
+    }
+    if (isUpdateBusy(updateStateRef.current.status)) {
+      return;
+    }
+    const sequence = ++updateCheckSeqRef.current;
+    if (pendingUpdateRef.current) {
+      void closeAppUpdate(pendingUpdateRef.current);
+      pendingUpdateRef.current = null;
+    }
+    setUpdateDismissed(false);
+    patchUpdateState({
+      status: "checking",
+      version: null,
+      notes: null,
+      error: null,
+      manual,
+      progress: { downloaded: 0, total: null },
+    });
+    try {
+      const update = await checkForAppUpdate();
+      if (sequence !== updateCheckSeqRef.current) {
+        if (update) {
+          void closeAppUpdate(update);
+        }
+        return;
+      }
+      if (!update) {
+        patchUpdateState({
+          status: "up-to-date",
+          version: null,
+          notes: null,
+          error: null,
+          progress: { downloaded: 0, total: null },
+        });
+        if (manual) {
+          showToast("MusicApp è aggiornata all'ultima versione disponibile.", "success");
+        }
+        return;
+      }
+      pendingUpdateRef.current = update;
+      patchUpdateState({
+        status: "available",
+        version: update.version,
+        notes: update.body ?? null,
+        error: null,
+        progress: { downloaded: 0, total: null },
+      });
+      if (manual) {
+        showToast(`Nuova versione disponibile: v${update.version}.`, "info");
+      }
+    } catch (error) {
+      if (sequence !== updateCheckSeqRef.current) {
+        return;
+      }
+      const message = errorMessage(error);
+      if (manual) {
+        patchUpdateState({
+          status: "error",
+          error: message,
+          manual: true,
+          progress: { downloaded: 0, total: null },
+        });
+        showToast(message, "error");
+      } else {
+        // Startup checks are silent (offline, rate-limited, etc.).
+        patchUpdateState({ status: "idle", error: null, manual: false });
+      }
+    }
+  };
+
+  const handleCheckUpdate = () => {
+    void runUpdateCheck(true);
+  };
+
+  const handleInstallUpdate = async () => {
+    const pending = pendingUpdateRef.current;
+    if (!pending) {
+      void runUpdateCheck(true);
+      return;
+    }
+    if (isUpdateBusy(updateStateRef.current.status)) {
+      return;
+    }
+    setUpdateDismissed(false);
+    patchUpdateState({
+      status: "downloading",
+      error: null,
+      manual: true,
+      progress: { downloaded: 0, total: null },
+    });
+    try {
+      await installAppUpdate(pending, (progress) => {
+        patchUpdateState((previous) => ({
+          ...previous,
+          status: progress.installing ? "installing" : "downloading",
+          progress: { downloaded: progress.downloaded, total: progress.total },
+        }));
+      });
+      pendingUpdateRef.current = null;
+      patchUpdateState((previous) => ({
+        ...previous,
+        status: "ready",
+        error: null,
+        progress: {
+          downloaded: previous.progress.downloaded,
+          total: previous.progress.total ?? previous.progress.downloaded,
+        },
+      }));
+      showToast("Aggiornamento installato. Riavvia MusicApp per completare.", "success");
+    } catch (error) {
+      const message = errorMessage(error);
+      patchUpdateState({
+        status: "error",
+        error: message,
+        manual: true,
+        progress: { downloaded: 0, total: null },
+      });
+      showToast(message, "error");
+    }
+  };
+
+  const handleRestartUpdate = async () => {
+    try {
+      await relaunchApp();
+    } catch (error) {
+      showToast(errorMessage(error), "error");
+    }
+  };
+
+  useEffect(() => {
+    if (!isUpdateSupported()) {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const version = await loadCurrentVersion();
+      if (!cancelled && version) {
+        setAppVersion(version);
+        patchUpdateState({ currentVersion: version });
+      }
+      if (!cancelled) {
+        await runUpdateCheck(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Startup check runs once; callbacks only use refs and stable setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const updateBusy = (next: BatchProgress | null) => {
     busyRef.current = next != null;
@@ -889,6 +1082,16 @@ export default function App() {
         </div>
       </header>
 
+      {!updateDismissed && (
+        <UpdateBanner
+          state={updateState}
+          onInstall={() => void handleInstallUpdate()}
+          onRestart={() => void handleRestartUpdate()}
+          onRetry={handleCheckUpdate}
+          onDismiss={() => setUpdateDismissed(true)}
+        />
+      )}
+
       <div className="app-body">
         <TrackSidebar
           tracks={tracks}
@@ -984,6 +1187,11 @@ export default function App() {
           settings={settings}
           onSave={handleSaveSettings}
           onClose={() => setShowSettings(false)}
+          appVersion={appVersion}
+          updateState={updateState}
+          onCheckUpdate={handleCheckUpdate}
+          onInstallUpdate={() => void handleInstallUpdate()}
+          onRestartUpdate={() => void handleRestartUpdate()}
         />
       )}
 

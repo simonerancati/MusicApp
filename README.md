@@ -85,6 +85,11 @@ Every change is previewed and confirmed before anything is written to disk.
   is kept, existing destination files are never overwritten and batch
   collisions are flagged in the preview. Existing `.lrc` sidecars follow the
   renamed audio file.
+- **In-app updates**: on startup the desktop app checks the latest GitHub
+  Release, shows a non-blocking banner when a newer version exists, downloads
+  and installs it with progress, then offers to restart. Settings shows the
+  installed version and a manual **Controlla aggiornamenti** button. Updates are
+  verified with a minisign public key embedded in the app.
 - **Sidebar status**: each track shows `Scegli` when an album must be chosen, a
   warning/error when auto-match fails, `Match` when a match is selected, and
   **`Nessuna modifica`** when the file already contains the same metadata (and
@@ -132,21 +137,81 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust backend tests
 
 `.github/workflows/release.yml` runs on **every push**:
 
-1. **Test**: installs Linux Tauri dependencies, runs frontend tests
-   (`npm test`), the frontend build (`npm run build`) and the Rust tests
-   (`cargo test --lib`).
+1. **Test & prepare** (Ubuntu): installs the Linux Tauri dependencies, runs the
+   frontend tests (`npm test`), builds the frontend **once** (`npm run build`),
+   uploads `dist` as the `frontend-dist` artifact and runs the Rust tests
+   (`cargo test --lib`). The same job computes the release versions:
+   - `base_version` from `src-tauri/tauri.conf.json` (used in tag and asset
+     names);
+   - `app_version` as `<base_version>+<run_number>` (the SemVer version
+     embedded in the app and used by the updater);
+   - `cli_version` from the pinned `@tauri-apps/cli` dev dependency.
 2. **Build** (after tests pass, in parallel):
    - **macOS universal**: adds `aarch64-apple-darwin` and
      `x86_64-apple-darwin` and builds `universal-apple-darwin`, packaged as
-     `MusicApp-<version>-macos-universal.zip`.
+     `MusicApp-<version>-macos-universal.zip` plus the updater
+     `.app.tar.gz` and its `.sig`.
    - **Windows x64**: builds NSIS and MSI installers plus a portable
-     `MusicApp-<version>-windows-x64-portable.exe`.
-   - **Linux x86_64**: builds `.deb` and `.AppImage` packages.
-3. **Release**: creates/updates a GitHub Release tagged
-   `v<version>-build.<run_number>` and attaches all artifacts.
+     `MusicApp-<version>-windows-x64-portable.exe`, together with the installer
+     `.sig` files.
+   - **Linux x86_64**: builds `.deb` and `.AppImage` packages plus their `.sig`
+     files.
+   Each native job downloads the prepared `frontend-dist` artifact and passes
+   `src-tauri/tauri.ci.conf.json`, which clears `beforeBuildCommand`; no
+   `npm ci` or frontend rebuild is repeated on the three runners. The pinned
+   Tauri CLI is invoked through `npx --yes @tauri-apps/cli@<version>`.
+3. **Release**: downloads every `*-artifacts` bundle, generates `latest.json`
+   with `scripts/generate-latest-json.mjs`, and creates/updates a GitHub Release
+   tagged `v<version>-build.<run_number>` containing all installers, updater
+   packages, signatures and the manifest.
 
 The workflow needs `contents: write` (configured in the file) and uses the
 repository's `GITHUB_TOKEN`. A new release is published for every pushed commit.
+
+### Updater signing secret
+
+Updater artifacts must be signed, so the build jobs require the repository
+secret **`TAURI_SIGNING_PRIVATE_KEY`**:
+
+1. The matching public key is already embedded in
+   `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`).
+2. Add the **contents** of the private key file as the
+   `TAURI_SIGNING_PRIVATE_KEY` secret
+   (*Settings → Secrets and variables → Actions → New repository secret*).
+3. If the private key is password-protected, add the password as
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; for an unencrypted key the secret can
+   be left empty.
+4. Never commit the private key. Rotating the key pair requires shipping a new
+   app version that embeds the new public key before publishing updates signed
+   with it.
+
+The build fails with a clear error when the signing secret is missing, instead
+of silently publishing artifacts that cannot be verified.
+
+### Automatic updates
+
+The updater endpoint is the static GitHub Release manifest:
+
+```text
+https://github.com/simonerancati/MusicApp/releases/latest/download/latest.json
+```
+
+`latest.json` lists the signed artifact for each platform
+(`darwin-aarch64`, `darwin-x86_64`, `windows-x86_64-nsis`,
+`windows-x86_64-msi`, `windows-x86_64`, `linux-x86_64-appimage`,
+`linux-x86_64-deb`). Because every push publishes a new release, the updater
+sees `0.1.0+<run_number>` and can move from one build to the next even when the
+human-maintained version (`0.1.0`) has not changed. Build metadata is numeric
+and below the Windows MSI limit.
+
+On startup the app checks the manifest silently (offline or rate-limited checks
+are ignored). A newer release shows a banner with version, notes, download
+progress and **Aggiorna ora**; after installation the app asks to restart.
+Settings → **Aggiornamenti** shows the installed version and allows a manual
+check. The signature of every downloaded artifact is verified against the
+embedded public key before installation. Windows uses the passive NSIS/MSI
+installer; Linux replaces the AppImage or installs the `.deb` with `dpkg`;
+macOS replaces the `.app` bundle.
 
 ## macOS app
 

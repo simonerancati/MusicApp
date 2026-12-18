@@ -15,8 +15,12 @@ env:
 
 jobs:
   test:
-    name: Test
+    name: Test & prepare
     runs-on: ubuntu-22.04
+    outputs:
+      app_version: ${{ steps.version.outputs.app_version }}
+      base_version: ${{ steps.version.outputs.base_version }}
+      cli_version: ${{ steps.version.outputs.cli_version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -46,11 +50,32 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Read versions
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          echo "base_version=${BASE_VERSION}" >> "$GITHUB_OUTPUT"
+          # Build metadata makes every push a newer SemVer version, so the
+          # in-app updater can move from one release build to the next even
+          # when the human-maintained version (0.1.0) has not changed.
+          echo "app_version=${BASE_VERSION}+${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "cli_version=$(node -p "require('./package.json').devDependencies['@tauri-apps/cli']")" >> "$GITHUB_OUTPUT"
+
       - name: Frontend tests
         run: npm test
 
       - name: Frontend build
         run: npm run build
+
+      - name: Upload frontend build
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib
@@ -102,7 +127,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -114,54 +138,94 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Read app version
-        id: version
-        shell: bash
-        run: echo "version=$(node -p "require('./src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Download frontend build
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist
 
       - name: Build Tauri bundles
-        run: npm run tauri build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+        shell: bash
+        env:
+          APP_VERSION: ${{ needs.test.outputs.app_version }}
+          CLI_VERSION: ${{ needs.test.outputs.cli_version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::Missing repository secret TAURI_SIGNING_PRIVATE_KEY. Updater artifacts cannot be signed."
+            exit 1
+          fi
+          # The frontend was built once in the test job; tauri.ci.conf.json
+          # disables beforeBuildCommand so each native build only compiles Rust.
+          npx --yes "@tauri-apps/cli@${CLI_VERSION}" build \
+            --ci \
+            --target "${{ matrix.target }}" \
+            --bundles "${{ matrix.bundles }}" \
+            --config src-tauri/tauri.ci.conf.json \
+            --config "{\"version\":\"${APP_VERSION}\"}"
 
       - name: Package macOS artifacts
         if: matrix.artifact == 'macos'
         shell: bash
+        env:
+          BASE_VERSION: ${{ needs.test.outputs.base_version }}
         run: |
           set -euo pipefail
-          VERSION="${{ steps.version.outputs.version }}"
-          APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/MusicApp.app"
+          BUNDLE="src-tauri/target/universal-apple-darwin/release/bundle"
+          APP="$BUNDLE/macos/MusicApp.app"
+          UPDATER="$BUNDLE/macos/MusicApp.app.tar.gz"
           mkdir -p release-artifacts
           test -d "$APP"
+          test -f "$UPDATER"
+          test -f "$UPDATER.sig"
           ditto -c -k --sequesterRsrc --keepParent "$APP" \
-            "release-artifacts/MusicApp-${VERSION}-macos-universal.zip"
+            "release-artifacts/MusicApp-${BASE_VERSION}-macos-universal.zip"
+          cp "$UPDATER" \
+            "release-artifacts/MusicApp-${BASE_VERSION}-macos-universal.app.tar.gz"
+          cp "$UPDATER.sig" \
+            "release-artifacts/MusicApp-${BASE_VERSION}-macos-universal.app.tar.gz.sig"
 
       - name: Package Windows artifacts
         if: matrix.artifact == 'windows'
         shell: bash
+        env:
+          BASE_VERSION: ${{ needs.test.outputs.base_version }}
         run: |
           set -euo pipefail
-          VERSION="${{ steps.version.outputs.version }}"
           BUNDLE="src-tauri/target/x86_64-pc-windows-msvc/release/bundle"
           mkdir -p release-artifacts
-          cp "$BUNDLE"/nsis/*.exe "release-artifacts/MusicApp-${VERSION}-windows-x64-setup.exe"
-          cp "$BUNDLE"/msi/*.msi "release-artifacts/MusicApp-${VERSION}-windows-x64.msi"
+          test -f "$BUNDLE"/nsis/*.exe
+          test -f "$BUNDLE"/nsis/*.exe.sig
+          test -f "$BUNDLE"/msi/*.msi
+          test -f "$BUNDLE"/msi/*.msi.sig
+          cp "$BUNDLE"/nsis/*.exe "release-artifacts/MusicApp-${BASE_VERSION}-windows-x64-setup.exe"
+          cp "$BUNDLE"/nsis/*.exe.sig "release-artifacts/MusicApp-${BASE_VERSION}-windows-x64-setup.exe.sig"
+          cp "$BUNDLE"/msi/*.msi "release-artifacts/MusicApp-${BASE_VERSION}-windows-x64.msi"
+          cp "$BUNDLE"/msi/*.msi.sig "release-artifacts/MusicApp-${BASE_VERSION}-windows-x64.msi.sig"
           # Portable executable archive (requires WebView2 on Windows 10/11).
           EXE="$(find src-tauri/target/x86_64-pc-windows-msvc/release -maxdepth 1 -name '*.exe' | head -n 1)"
           test -n "$EXE"
-          cp "$EXE" "release-artifacts/MusicApp-${VERSION}-windows-x64-portable.exe"
+          cp "$EXE" "release-artifacts/MusicApp-${BASE_VERSION}-windows-x64-portable.exe"
 
       - name: Package Linux artifacts
         if: matrix.artifact == 'linux'
         shell: bash
+        env:
+          BASE_VERSION: ${{ needs.test.outputs.base_version }}
         run: |
           set -euo pipefail
-          VERSION="${{ steps.version.outputs.version }}"
           BUNDLE="src-tauri/target/x86_64-unknown-linux-gnu/release/bundle"
           mkdir -p release-artifacts
-          cp "$BUNDLE"/deb/*.deb "release-artifacts/MusicApp-${VERSION}-linux-x86_64.deb"
-          cp "$BUNDLE"/appimage/*.AppImage "release-artifacts/MusicApp-${VERSION}-linux-x86_64.AppImage"
+          test -f "$BUNDLE"/deb/*.deb
+          test -f "$BUNDLE"/deb/*.deb.sig
+          test -f "$BUNDLE"/appimage/*.AppImage
+          test -f "$BUNDLE"/appimage/*.AppImage.sig
+          cp "$BUNDLE"/deb/*.deb "release-artifacts/MusicApp-${BASE_VERSION}-linux-x86_64.deb"
+          cp "$BUNDLE"/deb/*.deb.sig "release-artifacts/MusicApp-${BASE_VERSION}-linux-x86_64.deb.sig"
+          cp "$BUNDLE"/appimage/*.AppImage "release-artifacts/MusicApp-${BASE_VERSION}-linux-x86_64.AppImage"
+          cp "$BUNDLE"/appimage/*.AppImage.sig "release-artifacts/MusicApp-${BASE_VERSION}-linux-x86_64.AppImage.sig"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -172,19 +236,34 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [test, build]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/download-artifact@v4
         with:
+          pattern: "*-artifacts"
           path: release-artifacts
           merge-multiple: true
 
-      - name: Read app version
-        id: version
-        run: echo "version=$(node -p "require('./src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Generate updater manifest
+        shell: bash
+        env:
+          APP_VERSION: ${{ needs.test.outputs.app_version }}
+          BASE_VERSION: ${{ needs.test.outputs.base_version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          RELEASE_TAG: v${{ needs.test.outputs.base_version }}-build.${{ github.run_number }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          node scripts/generate-latest-json.mjs \
+            --version "$APP_VERSION" \
+            --base-version "$BASE_VERSION" \
+            --build "$BUILD_NUMBER" \
+            --tag "$RELEASE_TAG" \
+            --repo "$REPOSITORY" \
+            --dir release-artifacts
 
       - name: List release assets
         run: ls -la release-artifacts
@@ -192,19 +271,21 @@ jobs:
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.version.outputs.version }}-build.${{ github.run_number }}
-          name: MusicApp v${{ steps.version.outputs.version }} (build ${{ github.run_number }})
+          tag_name: v${{ needs.test.outputs.base_version }}-build.${{ github.run_number }}
+          name: MusicApp v${{ needs.test.outputs.base_version }} (build ${{ github.run_number }})
           body: |
-            Automatic build of MusicApp ${{ steps.version.outputs.version }}.
+            Automatic build of MusicApp ${{ needs.test.outputs.base_version }}.
 
             - Commit: `${{ github.sha }}`
             - Branch/ref: `${{ github.ref_name }}`
-            - Build number: `${{ github.run_number }}`
+            - Build number: ${{ github.run_number }}
+            - In-app update version: `${{ needs.test.outputs.app_version }}`
 
             Artifacts:
-            - macOS universal (`MusicApp-${{ steps.version.outputs.version }}-macos-universal.zip`)
+            - macOS universal (`MusicApp-${{ needs.test.outputs.base_version }}-macos-universal.zip`)
             - Windows x64 (`.exe` installer, `.msi` installer, portable `.exe`)
             - Linux x86_64 (`.deb`, `.AppImage`)
+            - Updater packages and `latest.json` for automatic updates
           files: release-artifacts/*
           fail_on_unmatched_files: true
           generate_release_notes: true

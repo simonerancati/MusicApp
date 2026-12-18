@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { AppSettings, FieldId, LyricsStorage } from "../types";
+import type { AppUpdateState } from "../lib/updater";
 import { ALL_FIELD_IDS, FIELD_DEFS, normalizeFieldList } from "../lib/fields";
 import {
   ARTWORK_SIZE_DEFAULT,
@@ -23,12 +24,18 @@ import {
   buildRenameFileName,
 } from "../lib/rename";
 import { Modal } from "./Modal";
+import { UpdatesSection } from "./UpdatesSection";
 import { ExternalLinkIcon, SettingsIcon } from "./Icons";
 
 interface SettingsPanelProps {
   settings: AppSettings;
   onSave: (settings: AppSettings) => void;
   onClose: () => void;
+  appVersion?: string | null;
+  updateState?: AppUpdateState;
+  onCheckUpdate?: () => void;
+  onInstallUpdate?: () => void;
+  onRestartUpdate?: () => void;
 }
 
 const LYRICS_STORAGE_OPTIONS: { value: LyricsStorage; label: string; hint: string }[] = [
@@ -37,7 +44,16 @@ const LYRICS_STORAGE_OPTIONS: { value: LyricsStorage; label: string; hint: strin
   { value: "both", label: "Entrambi", hint: "Tag incorporato + file .lrc" },
 ];
 
-export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps) {
+export function SettingsPanel({
+  settings,
+  onSave,
+  onClose,
+  appVersion = null,
+  updateState,
+  onCheckUpdate,
+  onInstallUpdate,
+  onRestartUpdate,
+}: SettingsPanelProps) {
   const [form, setForm] = useState<AppSettings>(() => ({
     ...settings,
     fields: [...settings.fields],
@@ -485,6 +501,16 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
           </label>
         </div>
       </section>
+
+      {updateState && onCheckUpdate && onInstallUpdate && onRestartUpdate && (
+        <UpdatesSection
+          appVersion={appVersion}
+          state={updateState}
+          onCheck={onCheckUpdate}
+          onInstall={onInstallUpdate}
+          onRestart={onRestartUpdate}
+        />
+      )}
     </Modal>
   );
 }
