@@ -93,6 +93,25 @@ describe("UpdateBanner", () => {
   });
 });
 
+describe("SettingsPanel featuring settings", () => {
+  it("shows the featuring placement controls, tabs and live preview", () => {
+    const html = renderToString(
+      <SettingsPanel
+        settings={makeSettings({ featuringPlacement: "artist", featuringLabel: "feat." })}
+        onSave={noop}
+        onClose={noop}
+        initialTab="artists"
+      />,
+    );
+    expect(html).toContain("Collaborazioni (featuring)");
+    expect(html).toContain("Dove scrivere i featuring");
+    expect(html).toContain("Etichetta featuring");
+    expect(html).toContain("A feat. B, C, D");
+    expect(html).toContain("Ricerca");
+    expect(html).toContain("Artisti");
+  });
+});
+
 describe("UpdatesSection", () => {
   it("shows the installed version and update controls in settings", () => {
     const html = renderToString(
@@ -118,6 +137,7 @@ describe("UpdatesSection", () => {
         settings={makeSettings()}
         onSave={noop}
         onClose={noop}
+        initialTab="updates"
         appVersion="0.1.0+120"
         updateState={makeUpdateState({ status: "up-to-date" })}
         onCheckUpdate={noop}

@@ -130,6 +130,10 @@ export interface ApplyResult {
 
 export type LyricsStorage = "embedded" | "sidecar" | "both";
 
+export type FeaturingPlacement = "title" | "artist";
+
+export type FeaturingLabel = "feat." | "ft." | "featuring";
+
 export interface AppSettings {
   metadataProvider: MetadataProvider;
   country: string;
@@ -144,6 +148,8 @@ export interface AppSettings {
   preferDeluxe: boolean;
   stripSingleSuffix: boolean;
   useVariousArtistsForMultiArtistAlbums: boolean;
+  featuringPlacement: FeaturingPlacement;
+  featuringLabel: FeaturingLabel;
   backupBeforeWrite: boolean;
   autoRenameFiles: boolean;
   renameTemplate: string;

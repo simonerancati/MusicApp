@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   VARIOUS_ARTISTS,
   appleValues,
+  applyFeaturingFormatting,
   backupPathFor,
+  extractFeaturing,
   fileSearchQuery,
   initialValues,
   isMultiArtistAlbum,
@@ -133,6 +135,104 @@ describe("appleValues", () => {
     expect(merged.title).toBe("New");
     expect(merged.composer).toBe("Freddie");
     expect(merged.lyrics).toBe("Existing lyrics");
+  });
+});
+
+describe("featuring formatting", () => {
+  it("extracts bracketed and trailing featuring credits", () => {
+    expect(extractFeaturing("Canzone (feat. B, C, D)")).toEqual({
+      title: "Canzone",
+      featured: "B, C, D",
+    });
+    expect(extractFeaturing("Canzone [ft. B]")).toEqual({
+      title: "Canzone",
+      featured: "B",
+    });
+    expect(extractFeaturing("Canzone featuring B & C")).toEqual({
+      title: "Canzone",
+      featured: "B & C",
+    });
+    expect(extractFeaturing("Canzone (Live) [feat. B]")).toEqual({
+      title: "Canzone (Live)",
+      featured: "B",
+    });
+    expect(extractFeaturing("Canzone (feat. B) - Remastered")).toEqual({
+      title: "Canzone - Remastered",
+      featured: "B",
+    });
+    expect(extractFeaturing("Canzone")).toEqual({ title: "Canzone", featured: "" });
+  });
+
+  it("keeps the original title when featuring stays in the title", () => {
+    expect(
+      applyFeaturingFormatting("Canzone (feat. B, C)", "A", {
+        placement: "title",
+        label: "feat.",
+      }),
+    ).toEqual({ title: "Canzone (feat. B, C)", artist: "A" });
+  });
+
+  it("moves featuring to the artist with the chosen label", () => {
+    expect(
+      applyFeaturingFormatting("Canzone (feat. B, C, D)", "A", {
+        placement: "artist",
+        label: "feat.",
+      }),
+    ).toEqual({ title: "Canzone", artist: "A feat. B, C, D" });
+    expect(
+      applyFeaturingFormatting("Canzone [ft. B]", "A", {
+        placement: "artist",
+        label: "ft.",
+      }),
+    ).toEqual({ title: "Canzone", artist: "A ft. B" });
+    expect(
+      applyFeaturingFormatting("Canzone featuring B", "A", {
+        placement: "artist",
+        label: "featuring",
+      }),
+    ).toEqual({ title: "Canzone", artist: "A featuring B" });
+  });
+
+  it("preserves other title qualifiers and avoids empty titles", () => {
+    expect(
+      applyFeaturingFormatting("Canzone (Live) [feat. B]", "A", {
+        placement: "artist",
+        label: "feat.",
+      }),
+    ).toEqual({ title: "Canzone (Live)", artist: "A feat. B" });
+    expect(
+      applyFeaturingFormatting("(feat. B)", "A", {
+        placement: "artist",
+        label: "feat.",
+      }),
+    ).toEqual({ title: "(feat. B)", artist: "A" });
+  });
+
+  it("does not duplicate an existing featuring credit", () => {
+    expect(
+      applyFeaturingFormatting("Canzone (feat. B)", "A feat. B", {
+        placement: "artist",
+        label: "feat.",
+      }),
+    ).toEqual({ title: "Canzone", artist: "A feat. B" });
+    expect(
+      applyFeaturingFormatting("Canzone (feat. C)", "A feat. B", {
+        placement: "artist",
+        label: "feat.",
+      }),
+    ).toEqual({ title: "Canzone", artist: "A feat. B, C" });
+  });
+
+  it("uses the artist preference when mapping provider values", () => {
+    const apple = appleValues(
+      makeAppleTrack({ title: "Canzone (feat. B, C)", artist: "A" }),
+      true,
+      false,
+      { placement: "artist", label: "feat." },
+    );
+    expect(apple.title).toBe("Canzone");
+    expect(apple.artist).toBe("A feat. B, C");
+    expect(apple.albumArtist).toBe("A");
   });
 });
 

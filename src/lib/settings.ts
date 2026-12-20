@@ -1,4 +1,11 @@
-import type { AppSettings, FieldId, LyricsStorage, MetadataProvider } from "../types";
+import type {
+  AppSettings,
+  FeaturingLabel,
+  FeaturingPlacement,
+  FieldId,
+  LyricsStorage,
+  MetadataProvider,
+} from "../types";
 import { ALL_FIELD_IDS, isFieldId, normalizeFieldList } from "./fields";
 import { DEFAULT_RENAME_TEMPLATE } from "./rename";
 
@@ -18,6 +25,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   preferDeluxe: true,
   stripSingleSuffix: true,
   useVariousArtistsForMultiArtistAlbums: false,
+  featuringPlacement: "title",
+  featuringLabel: "feat.",
   backupBeforeWrite: true,
   autoRenameFiles: false,
   renameTemplate: DEFAULT_RENAME_TEMPLATE,
@@ -89,6 +98,17 @@ function sanitizeLyricsStorage(value: unknown): LyricsStorage {
     : DEFAULT_SETTINGS.lyricsStorage;
 }
 
+function sanitizeFeaturingPlacement(value: unknown): FeaturingPlacement {
+  return value === "artist" ? "artist" : "title";
+}
+
+function sanitizeFeaturingLabel(value: unknown): FeaturingLabel {
+  if (value === "ft" || value === "ft.") {
+    return "ft.";
+  }
+  return value === "featuring" ? "featuring" : "feat.";
+}
+
 function sanitizeCountry(value: unknown): string {
   if (typeof value !== "string") {
     return DEFAULT_SETTINGS.country;
@@ -134,6 +154,8 @@ export function sanitizeSettings(input: unknown): AppSettings {
       raw.useVariousArtistsForMultiArtistAlbums,
       DEFAULT_SETTINGS.useVariousArtistsForMultiArtistAlbums,
     ),
+    featuringPlacement: sanitizeFeaturingPlacement(raw.featuringPlacement),
+    featuringLabel: sanitizeFeaturingLabel(raw.featuringLabel),
     backupBeforeWrite: asBoolean(raw.backupBeforeWrite, DEFAULT_SETTINGS.backupBeforeWrite),
     autoRenameFiles: asBoolean(raw.autoRenameFiles, DEFAULT_SETTINGS.autoRenameFiles),
     renameTemplate: sanitizeRenameTemplate(raw.renameTemplate),

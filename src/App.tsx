@@ -471,6 +471,10 @@ export default function App() {
         appleTrack,
         cfg.stripSingleSuffix,
         cfg.useVariousArtistsForMultiArtistAlbums,
+        {
+          placement: cfg.featuringPlacement,
+          label: cfg.featuringLabel,
+        },
       ),
     );
     const token = cfg.geniusToken.trim();

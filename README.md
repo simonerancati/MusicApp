@@ -48,6 +48,13 @@ Every change is previewed and confirmed before anything is written to disk.
   Artist tag for compilation/soundtrack/multi-artist albums (localized album
   artist names such as `Artisti Vari` are also normalised to `Various Artists`).
   The track's own Artist tag stays the performer of the individual track.
+- **Featuring credits**: by default provider titles are kept unchanged
+  (`Song (feat. B)`). An option in Settings moves featuring credits from the
+  title to the Artist tag (`Song` + `A feat. B, C`), with a configurable label
+  (`feat.`, `ft.`, `featuring`). Credits in brackets or at the end of the
+  title (`feat.`, `ft.`, `featuring`) are extracted and merged with any
+  featuring already present in the artist without duplicates; Album Artist
+  stays the main artist.
 - **Cover art** is fetched from the selected provider using its own URL format:
   Apple Music `{size}x{size}bb` (default `1500x1500bb`) or Deezer CDN
   `{size}x{size}-000000-80-0-0.jpg` (Deezer sizes are clamped to the CDN limit
@@ -273,7 +280,9 @@ Actions workflow on every push and attached to the GitHub Release:
 
 ## Settings
 
-Stored in `localStorage` under `musicapp.settings.v1`.
+Stored in `localStorage` under `musicapp.settings.v1`. The Settings dialog is
+organised in tabs (Ricerca, Tag, Artisti, File, Copertina, Testi,
+Aggiornamenti) with segmented controls and sliders for numeric options.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -284,6 +293,8 @@ Stored in `localStorage` under `musicapp.settings.v1`.
 | Prefer Deluxe | on | Prefer Deluxe/expanded editions of the same album when available. |
 | Strip “- Single” | on | Remove Apple's `- Single` suffix from album names. |
 | Various Artists for multi-artist albums | off | Write `Various Artists` as Album Artist for compilations/soundtracks/multi-artist albums. |
+| Featuring placement | `title` | `title` keeps credits in the title; `artist` moves them to the Artist tag (e.g. `A feat. B, C`). |
+| Featuring label | `feat.` | Label used when featuring credits are written in the artist: `feat.`, `ft.` or `featuring`. |
 | Default fields | all 15 | Tags selected by default for each new track. |
 | Overwrite + remove others | on | Remove unselected tags and all other tags/pictures in the file. |
 | Backup before write | on | Write a `.bak` copy of the audio file before changing it. |

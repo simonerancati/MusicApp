@@ -1,4 +1,10 @@
-import type { AppleTrack, TagValues, TrackFileInfo } from "../types";
+import type {
+  AppleTrack,
+  FeaturingLabel,
+  FeaturingPlacement,
+  TagValues,
+  TrackFileInfo,
+} from "../types";
 import { valuesFromSnapshot } from "./fields";
 
 /** Remove Apple's " - Single" suffix from an album name (case-insensitive). */
@@ -9,6 +15,118 @@ export function normalizeAlbumName(album: string): string {
 }
 
 export const VARIOUS_ARTISTS = "Various Artists";
+
+const BRACKETED_FEATURING = /[\(\[]\s*(?:feat|ft|featuring)\.?\s+([^\)\]]+?)\s*[\)\]]/gi;
+const TRAILING_FEATURING =
+  /(?:\s+[-\u2013\u2014]\s*)?\b(?:feat|ft|featuring)\.?\s+([^()\[\]]+?)\s*$/i;
+const ARTIST_FEATURING = /\b(?:feat|ft|featuring)\.?(?=\s|$)/i;
+const ARTIST_FEATURING_PARTS = /^(.*?)\s+\b(?:feat|ft|featuring)\.?\s+(.+)$/i;
+
+export interface FeaturingOptions {
+  placement: FeaturingPlacement;
+  label: FeaturingLabel;
+}
+
+export const DEFAULT_FEATURING_OPTIONS: FeaturingOptions = {
+  placement: "title",
+  label: "feat.",
+};
+
+function cleanTitleAfterFeaturing(value: string): string {
+  let title = value.replace(/\s+/g, " ").trim();
+  title = title.replace(/[-\u2013\u2014]\s*$/u, "").trim();
+  title = title.replace(/^[-\u2013\u2014]\s*/u, "").trim();
+  title = title.replace(/[\(\[]\s*[\)\]]/g, "").trim();
+  return title;
+}
+
+/**
+ * Extract featuring credits from a title. Supports the common provider
+ * formats `Song (feat. B, C)`, `Song [ft. B]` and `Song featuring B`, leaving
+ * the rest of the title untouched.
+ */
+export function extractFeaturing(title: string): { title: string; featured: string } {
+  const featured: string[] = [];
+  let cleaned = title.replace(BRACKETED_FEATURING, (_match, artists: string) => {
+    const value = artists.trim();
+    if (value) {
+      featured.push(value);
+    }
+    return " ";
+  });
+  cleaned = cleaned.replace(TRAILING_FEATURING, (_match, artists: string) => {
+    const value = artists.trim();
+    if (value) {
+      featured.push(value);
+    }
+    return "";
+  });
+  return { title: cleanTitleAfterFeaturing(cleaned), featured: featured.join(", ") };
+}
+
+function mergeFeaturingText(existing: string, incoming: string): string {
+  const current = existing.trim();
+  const next = incoming.trim();
+  if (!current) {
+    return next;
+  }
+  if (!next) {
+    return current;
+  }
+  const lowerCurrent = current.toLowerCase();
+  const lowerNext = next.toLowerCase();
+  if (lowerCurrent.includes(lowerNext)) {
+    return current;
+  }
+  if (lowerNext.includes(lowerCurrent)) {
+    return next;
+  }
+  return `${current}, ${next}`;
+}
+
+/**
+ * Apply the user's featuring preference to provider values. In `artist` mode
+ * `Song (feat. B, C)` becomes title `Song` and artist `A feat. B, C`; the
+ * original provider behavior is kept in `title` mode.
+ */
+export function applyFeaturingFormatting(
+  title: string,
+  artist: string,
+  options: FeaturingOptions = DEFAULT_FEATURING_OPTIONS,
+): { title: string; artist: string } {
+  const cleanTitle = title.trim();
+  const cleanArtist = artist.trim();
+  if (options.placement !== "artist") {
+    return { title: cleanTitle, artist: cleanArtist };
+  }
+
+  const extracted = extractFeaturing(cleanTitle);
+  if (!extracted.featured || !extracted.title) {
+    return { title: cleanTitle, artist: cleanArtist };
+  }
+
+  const nextTitle = extracted.title;
+  const existing = cleanArtist.match(ARTIST_FEATURING_PARTS);
+  if (existing) {
+    const baseArtist = existing[1].trim();
+    const featured = mergeFeaturingText(existing[2], extracted.featured);
+    return {
+      title: nextTitle,
+      artist: baseArtist
+        ? `${baseArtist} ${options.label} ${featured}`
+        : `${options.label} ${featured}`,
+    };
+  }
+  if (ARTIST_FEATURING.test(cleanArtist)) {
+    return { title: nextTitle, artist: cleanArtist };
+  }
+  return {
+    title: nextTitle,
+    artist: cleanArtist
+      ? `${cleanArtist} ${options.label} ${extracted.featured}`
+      : `${options.label} ${extracted.featured}`,
+  };
+}
 
 function normalizeNameForComparison(value: string): string {
   return value
@@ -115,7 +233,9 @@ export function appleValues(
   track: AppleTrack,
   stripSingleSuffix: boolean,
   useVariousArtistsForMultiArtistAlbums = false,
+  featuring: FeaturingOptions = DEFAULT_FEATURING_OPTIONS,
 ): Partial<TagValues> {
+  const formatted = applyFeaturingFormatting(track.title, track.artist, featuring);
   const album = stripSingleSuffix ? normalizeAlbumName(track.album) : track.album.trim();
   const releaseYear = track.year?.trim() || track.releaseDate?.trim().slice(0, 4) || "";
   const albumArtist =
@@ -123,8 +243,8 @@ export function appleValues(
       ? VARIOUS_ARTISTS
       : track.albumArtist?.trim() || track.artist.trim();
   const values: Partial<TagValues> = {
-    title: track.title.trim(),
-    artist: track.artist.trim(),
+    title: formatted.title,
+    artist: formatted.artist,
     album,
     albumArtist,
     isrc: optionalText(track.isrc),

@@ -28,6 +28,8 @@ describe("settings", () => {
     expect(DEFAULT_SETTINGS.preferExplicit).toBe(true);
     expect(DEFAULT_SETTINGS.preferDeluxe).toBe(true);
     expect(DEFAULT_SETTINGS.useVariousArtistsForMultiArtistAlbums).toBe(false);
+    expect(DEFAULT_SETTINGS.featuringPlacement).toBe("title");
+    expect(DEFAULT_SETTINGS.featuringLabel).toBe("feat.");
     expect(DEFAULT_SETTINGS.autoRenameFiles).toBe(false);
     expect(DEFAULT_SETTINGS.renameTemplate).toBe("{artist} - {album} - {title}");
     expect(DEFAULT_SETTINGS.writeId3v1).toBe(true);
@@ -47,6 +49,8 @@ describe("settings", () => {
       preferExplicit: false,
       preferDeluxe: false,
       useVariousArtistsForMultiArtistAlbums: true,
+      featuringPlacement: "artist",
+      featuringLabel: "featuring",
       autoRenameFiles: true,
       renameTemplate: "  {title}\u0000 - {artist}  ",
       writeId3v1: false,
@@ -62,6 +66,8 @@ describe("settings", () => {
     expect(clean.preferExplicit).toBe(false);
     expect(clean.preferDeluxe).toBe(false);
     expect(clean.useVariousArtistsForMultiArtistAlbums).toBe(true);
+    expect(clean.featuringPlacement).toBe("artist");
+    expect(clean.featuringLabel).toBe("featuring");
     expect(clean.autoRenameFiles).toBe(true);
     expect(clean.renameTemplate).toBe("{title} - {artist}");
     expect(clean.writeId3v1).toBe(false);
@@ -86,6 +92,20 @@ describe("settings", () => {
     expect(sanitizeSettings({}).metadataProvider).toBe("apple");
     expect(sanitizeSettings({ metadataProvider: "spotify" }).metadataProvider).toBe("apple");
     expect(sanitizeSettings({ metadataProvider: "deezer" }).metadataProvider).toBe("deezer");
+  });
+
+  it("sanitizes featuring preferences", () => {
+    expect(sanitizeSettings({}).featuringPlacement).toBe("title");
+    expect(sanitizeSettings({}).featuringLabel).toBe("feat.");
+    expect(
+      sanitizeSettings({ featuringPlacement: "artist", featuringLabel: "ft" }).featuringLabel,
+    ).toBe("ft.");
+    expect(
+      sanitizeSettings({ featuringPlacement: "artist", featuringLabel: "ft." }).featuringLabel,
+    ).toBe("ft.");
+    expect(
+      sanitizeSettings({ featuringPlacement: "nope", featuringLabel: "nope" }),
+    ).toMatchObject({ featuringPlacement: "title", featuringLabel: "feat." });
   });
 
   it("returns defaults when nothing is stored or JSON is corrupted", () => {

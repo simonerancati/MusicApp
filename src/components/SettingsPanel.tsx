@@ -1,7 +1,14 @@
 import { useState } from "react";
-import type { AppSettings, FieldId, LyricsStorage } from "../types";
+import type {
+  AppSettings,
+  FeaturingLabel,
+  FeaturingPlacement,
+  FieldId,
+  LyricsStorage,
+} from "../types";
 import type { AppUpdateState } from "../lib/updater";
 import { ALL_FIELD_IDS, FIELD_DEFS, normalizeFieldList } from "../lib/fields";
+import { applyFeaturingFormatting } from "../lib/normalize";
 import {
   ARTWORK_SIZE_DEFAULT,
   ARTWORK_SIZE_MAX,
@@ -31,12 +38,55 @@ interface SettingsPanelProps {
   settings: AppSettings;
   onSave: (settings: AppSettings) => void;
   onClose: () => void;
+  initialTab?: SettingsTab;
   appVersion?: string | null;
   updateState?: AppUpdateState;
   onCheckUpdate?: () => void;
   onInstallUpdate?: () => void;
   onRestartUpdate?: () => void;
 }
+
+export type SettingsTab =
+  | "search"
+  | "tags"
+  | "artists"
+  | "files"
+  | "artwork"
+  | "lyrics"
+  | "updates";
+
+const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
+  { id: "search", label: "Ricerca" },
+  { id: "tags", label: "Tag" },
+  { id: "artists", label: "Artisti" },
+  { id: "files", label: "File" },
+  { id: "artwork", label: "Copertina" },
+  { id: "lyrics", label: "Testi" },
+  { id: "updates", label: "Aggiornamenti" },
+];
+
+const FEATURING_PLACEMENT_OPTIONS: {
+  value: FeaturingPlacement;
+  label: string;
+  hint: string;
+}[] = [
+  {
+    value: "title",
+    label: "Nel titolo",
+    hint: "Comportamento originale: il titolo resta quello del provider.",
+  },
+  {
+    value: "artist",
+    label: "Nell'artista",
+    hint: 'Sposta "feat. …" dal titolo all\'artista, es. "A feat. B, C".',
+  },
+];
+
+const FEATURING_LABEL_OPTIONS: { value: FeaturingLabel; label: string; hint: string }[] = [
+  { value: "feat.", label: "feat.", hint: "A feat. B, C" },
+  { value: "ft.", label: "ft.", hint: "A ft. B, C" },
+  { value: "featuring", label: "featuring", hint: "A featuring B, C" },
+];
 
 const LYRICS_STORAGE_OPTIONS: { value: LyricsStorage; label: string; hint: string }[] = [
   { value: "embedded", label: "Incorporato", hint: "Tag USLT (MP3) / LYRICS (FLAC)" },
@@ -48,6 +98,7 @@ export function SettingsPanel({
   settings,
   onSave,
   onClose,
+  initialTab = "search",
   appVersion = null,
   updateState,
   onCheckUpdate,
@@ -58,9 +109,19 @@ export function SettingsPanel({
     ...settings,
     fields: [...settings.fields],
   }));
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [showToken, setShowToken] = useState(false);
   const selectedProviderLabel = providerLabel(form.metadataProvider);
   const usesCountry = providerUsesCountry(form.metadataProvider);
+  const showUpdates = Boolean(
+    updateState && onCheckUpdate && onInstallUpdate && onRestartUpdate,
+  );
+  const visibleTabs = SETTINGS_TABS.filter((tab) => tab.id !== "updates" || showUpdates);
+  const featuringPreview = applyFeaturingFormatting(
+    "Canzone (feat. B, C, D)",
+    "A",
+    { placement: form.featuringPlacement, label: form.featuringLabel },
+  );
 
   const update = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     setForm((previous) => ({ ...previous, [key]: value }));
@@ -124,29 +185,38 @@ export function SettingsPanel({
         </>
       }
     >
-      <section className="settings-section">
+      <div className="settings-tabs" role="tablist" aria-label="Sezioni impostazioni">
+        {visibleTabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            className={`settings-tab ${activeTab === tab.id ? "is-active" : ""}`}
+            onClick={() => setActiveTab(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      <section className="settings-section" hidden={activeTab !== "search"}>
         <h3>Provider dei metadati</h3>
-        <div className="settings-grid">
-          <label className="settings-field">
-            <span>Fonte dei dati</span>
-            <select
-              className="input"
-              value={form.metadataProvider}
-              onChange={(event) =>
-                update("metadataProvider", event.target.value as AppSettings["metadataProvider"])
-              }
-            >
-              {METADATA_PROVIDER_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            <small>
-              {METADATA_PROVIDER_OPTIONS.find((option) => option.value === form.metadataProvider)
-                ?.hint ?? ""}
-            </small>
-          </label>
+        <div className="settings-field">
+          <span>Fonte dei dati</span>
+          <div className="segmented is-two">
+            {METADATA_PROVIDER_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className={`segmented-item ${form.metadataProvider === option.value ? "is-active" : ""}`}
+                onClick={() => update("metadataProvider", option.value)}
+              >
+                <strong>{option.label}</strong>
+                <small>{option.hint}</small>
+              </button>
+            ))}
+          </div>
         </div>
         <p className="settings-note">
           Il provider scelto viene usato per la ricerca, il match automatico e il download della
@@ -154,7 +224,7 @@ export function SettingsPanel({
         </p>
       </section>
 
-      <section className="settings-section">
+      <section className="settings-section" hidden={activeTab !== "search"}>
         <h3>{`Ricerca su ${selectedProviderLabel}`}</h3>
         <div className="settings-grid">
           <label className="settings-field">
@@ -177,18 +247,29 @@ export function SettingsPanel({
                 : "Il paese si applica solo ad Apple Music: Deezer usa il catalogo internazionale."}
             </small>
           </label>
-          <label className="settings-field">
+          <div className="settings-field">
             <span>Risultati per ricerca</span>
-            <input
-              className="input"
-              type="number"
-              min={SEARCH_LIMIT_MIN}
-              max={SEARCH_LIMIT_MAX}
-              value={form.searchLimit}
-              onChange={(event) => update("searchLimit", Number(event.target.value))}
-            />
+            <div className="settings-slider-row">
+              <input
+                type="range"
+                min={SEARCH_LIMIT_MIN}
+                max={SEARCH_LIMIT_MAX}
+                value={form.searchLimit}
+                onChange={(event) => update("searchLimit", Number(event.target.value))}
+                aria-label="Numero di risultati per ricerca"
+              />
+              <input
+                className="input settings-number"
+                type="number"
+                min={SEARCH_LIMIT_MIN}
+                max={SEARCH_LIMIT_MAX}
+                value={form.searchLimit}
+                onChange={(event) => update("searchLimit", Number(event.target.value))}
+                aria-label="Numero di risultati per ricerca (valore esatto)"
+              />
+            </div>
             <small>Da {SEARCH_LIMIT_MIN} a {SEARCH_LIMIT_MAX} risultati.</small>
-          </label>
+          </div>
         </div>
         <div className="settings-checks">
           <label className="check-row">
@@ -244,7 +325,7 @@ export function SettingsPanel({
         </div>
       </section>
 
-      <section className="settings-section">
+      <section className="settings-section" hidden={activeTab !== "tags"}>
         <div className="settings-section-head">
           <h3>Tag da compilare per default</h3>
           <div className="mini-actions">
@@ -320,7 +401,63 @@ export function SettingsPanel({
         </div>
       </section>
 
-      <section className="settings-section">
+      <section className="settings-section" hidden={activeTab !== "artists"}>
+        <h3>Collaborazioni (featuring)</h3>
+        <div className="settings-field">
+          <span>Dove scrivere i featuring</span>
+          <div className="segmented is-two">
+            {FEATURING_PLACEMENT_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className={`segmented-item ${form.featuringPlacement === option.value ? "is-active" : ""}`}
+                onClick={() => update("featuringPlacement", option.value)}
+              >
+                <strong>{option.label}</strong>
+                <small>{option.hint}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="settings-field">
+          <span>Etichetta featuring</span>
+          <div
+            className={`segmented ${form.featuringPlacement !== "artist" ? "is-disabled" : ""}`}
+          >
+            {FEATURING_LABEL_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className={`segmented-item ${form.featuringLabel === option.value ? "is-active" : ""}`}
+                onClick={() => update("featuringLabel", option.value)}
+                disabled={form.featuringPlacement !== "artist"}
+              >
+                <strong>{option.label}</strong>
+                <small>{option.hint}</small>
+              </button>
+            ))}
+          </div>
+          <small>Si applica quando i featuring vengono scritti nell'artista.</small>
+        </div>
+        <div className="featuring-preview" aria-live="polite">
+          <div className="featuring-preview-row">
+            <span>Titolo</span>
+            <code>{featuringPreview.title}</code>
+          </div>
+          <div className="featuring-preview-row">
+            <span>Artista</span>
+            <code>{featuringPreview.artist}</code>
+          </div>
+        </div>
+        <p className="settings-note">
+          Esempio: <code>Canzone (feat. B, C, D)</code> con artista <code>A</code>. MusicApp
+          riconosce i featuring tra parentesi o quadre e in coda al titolo (<code>feat.</code>,{" "}
+          <code>ft.</code>, <code>featuring</code>). Se l'artista contiene già un featuring, i
+          crediti vengono uniti senza duplicati.
+        </p>
+      </section>
+
+      <section className="settings-section" hidden={activeTab !== "files"}>
         <h3>Rinomina automatica dei file</h3>
         <div className="settings-checks">
           <label className="check-row">
@@ -376,27 +513,67 @@ export function SettingsPanel({
         </p>
       </section>
 
-      <section className="settings-section">
+      <section className="settings-section" hidden={activeTab !== "files"}>
+        <h3>Scansione</h3>
+        <div className="settings-checks">
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={form.recursiveScan}
+              onChange={(event) => update("recursiveScan", event.target.checked)}
+            />
+            <span>
+              <strong>Scansiona le cartelle in modo ricorsivo</strong>
+              <small>Include anche le sottocartelle quando importi una cartella.</small>
+            </span>
+          </label>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={form.autoSearchOnSelect}
+              onChange={(event) => update("autoSearchOnSelect", event.target.checked)}
+            />
+            <span>
+              <strong>{`Cerca su ${selectedProviderLabel} alla selezione del brano`}</strong>
+              <small>La ricerca usa i metadati già presenti nel file (titolo e artista).</small>
+            </span>
+          </label>
+        </div>
+      </section>
+
+      <section className="settings-section" hidden={activeTab !== "artwork"}>
         <h3>Copertina</h3>
         <div className="settings-grid">
-          <label className="settings-field">
+          <div className="settings-field">
             <span>Dimensione richiesta (px)</span>
-            <input
-              className="input"
-              type="number"
-              min={ARTWORK_SIZE_MIN}
-              max={ARTWORK_SIZE_MAX}
-              step={100}
-              value={form.artworkSize}
-              onChange={(event) => update("artworkSize", Number(event.target.value))}
-            />
+            <div className="settings-slider-row">
+              <input
+                type="range"
+                min={ARTWORK_SIZE_MIN}
+                max={ARTWORK_SIZE_MAX}
+                step={100}
+                value={form.artworkSize}
+                onChange={(event) => update("artworkSize", Number(event.target.value))}
+                aria-label="Dimensione copertina richiesta"
+              />
+              <input
+                className="input settings-number"
+                type="number"
+                min={ARTWORK_SIZE_MIN}
+                max={ARTWORK_SIZE_MAX}
+                step={100}
+                value={form.artworkSize}
+                onChange={(event) => update("artworkSize", Number(event.target.value))}
+                aria-label="Dimensione copertina richiesta (valore esatto)"
+              />
+            </div>
             <small>
               Default <strong>{ARTWORK_SIZE_DEFAULT}×{ARTWORK_SIZE_DEFAULT}</strong> (formato Apple{" "}
               <code>{ARTWORK_SIZE_DEFAULT}x{ARTWORK_SIZE_DEFAULT}bb</code>; per Deezer il CDN viene
               richiesto a <code>{ARTWORK_SIZE_DEFAULT}x{ARTWORK_SIZE_DEFAULT}</code>). Da{" "}
               {ARTWORK_SIZE_MIN} a {ARTWORK_SIZE_MAX}px.
             </small>
-          </label>
+          </div>
         </div>
         <p className="settings-note">
           L'immagine restituita dalla richiesta viene salvata così com'è, anche se il provider
@@ -404,7 +581,7 @@ export function SettingsPanel({
         </p>
       </section>
 
-      <section className="settings-section">
+      <section className="settings-section" hidden={activeTab !== "lyrics"}>
         <div className="settings-section-head">
           <h3>Testi (Genius)</h3>
           <button
@@ -474,43 +651,20 @@ export function SettingsPanel({
         </div>
       </section>
 
-      <section className="settings-section">
-        <h3>Scansione</h3>
-        <div className="settings-checks">
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={form.recursiveScan}
-              onChange={(event) => update("recursiveScan", event.target.checked)}
-            />
-            <span>
-              <strong>Scansiona le cartelle in modo ricorsivo</strong>
-              <small>Include anche le sottocartelle quando importi una cartella.</small>
-            </span>
-          </label>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={form.autoSearchOnSelect}
-              onChange={(event) => update("autoSearchOnSelect", event.target.checked)}
-            />
-            <span>
-              <strong>{`Cerca su ${selectedProviderLabel} alla selezione del brano`}</strong>
-              <small>La ricerca usa i metadati già presenti nel file (titolo e artista).</small>
-            </span>
-          </label>
-        </div>
-      </section>
-
-      {updateState && onCheckUpdate && onInstallUpdate && onRestartUpdate && (
-        <UpdatesSection
-          appVersion={appVersion}
-          state={updateState}
-          onCheck={onCheckUpdate}
-          onInstall={onInstallUpdate}
-          onRestart={onRestartUpdate}
-        />
-      )}
+      {activeTab === "updates" &&
+        showUpdates &&
+        updateState &&
+        onCheckUpdate &&
+        onInstallUpdate &&
+        onRestartUpdate && (
+          <UpdatesSection
+            appVersion={appVersion}
+            state={updateState}
+            onCheck={onCheckUpdate}
+            onInstall={onInstallUpdate}
+            onRestart={onRestartUpdate}
+          />
+        )}
     </Modal>
   );
 }
