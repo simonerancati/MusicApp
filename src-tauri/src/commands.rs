@@ -1,9 +1,10 @@
 use crate::apple::search_apple_music as search_apple;
 use crate::artwork::fetch_artwork as download_artwork;
 use crate::genius::fetch_genius_lyrics as search_genius;
+use crate::lyrics::fetch_lyrics as search_lyrics;
 use crate::models::{
-    ApplyResult, ApplyTagsRequest, ArtworkPayload, GeniusLyrics, MetadataTrack, TagSnapshot,
-    TrackFileInfo,
+    ApplyResult, ApplyTagsRequest, ArtworkPayload, GeniusLyrics, LyricsRequest, LyricsResult,
+    MetadataTrack, TagSnapshot, TrackFileInfo,
 };
 use crate::providers::{MetadataProvider, search_metadata as search_provider};
 use crate::tags::{apply_tags as write_tags, is_supported_audio_path, read_track_info};
@@ -150,6 +151,14 @@ pub async fn fetch_genius_lyrics(
     client: State<'_, ApiClient>,
 ) -> Result<GeniusLyrics, String> {
     search_genius(&client.0, &title, &artist, &token).await
+}
+
+#[tauri::command]
+pub async fn fetch_lyrics(
+    request: LyricsRequest,
+    client: State<'_, ApiClient>,
+) -> Result<LyricsResult, String> {
+    search_lyrics(&client.0, &request).await
 }
 
 #[tauri::command]

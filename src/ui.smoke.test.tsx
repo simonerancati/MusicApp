@@ -6,6 +6,7 @@ import { TrackSidebar } from "./components/TrackSidebar";
 import { TrackWorkspace } from "./components/TrackWorkspace";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { AlbumChoiceModal } from "./components/AlbumChoiceModal";
+import { LyricsCard } from "./components/LyricsCard";
 import { makeAppleTrack, makeFileInfo, makeSettings } from "./lib/testFixtures";
 import { buildTrackPlan, createDraft } from "./lib/planner";
 import { fileSearchQuery } from "./lib/normalize";
@@ -45,6 +46,12 @@ describe("UI render smoke tests", () => {
     expect(html).toContain("Fonte dei dati");
     expect(html).toContain("Apple Music");
     expect(html).toContain("Deezer");
+    expect(html).toContain("Fonte dei testi");
+    expect(html).toContain("Musixmatch");
+    expect(html).toContain("LRCLIB");
+    expect(html).toContain("Lyrics.ovh");
+    expect(html).toContain("Sito personalizzato");
+    expect(html).toContain("Fallback automatico");
   });
 
   it("renders provider-specific labels when Deezer is selected", () => {
@@ -207,6 +214,78 @@ describe("UI render smoke tests", () => {
     expect(html).not.toContain("Token Genius mancante");
     expect(html).toContain("Applica brano");
     expect(html).toContain("Match automatico");
+  });
+
+  it("renders lyrics UI for other built-in providers and custom sites", () => {
+    // React inserts comment nodes between adjacent text/interpolation nodes.
+    const text = (html: string) => html.replace(/<!-- -->/g, "");
+    const track = makeFileInfo({ title: "Bohemian Rhapsody", artist: "Queen" });
+    const musixmatch = makeSettings({
+      lyricsProvider: "musixmatch",
+      musixmatchApiKey: "",
+    });
+    const musixmatchHtml = renderToString(
+      <LyricsCard
+        track={track}
+        draft={createDraft(track, musixmatch)}
+        settings={musixmatch}
+        onChangeLyrics={noop}
+        onToggleField={noop}
+        onFetchLyrics={noop}
+        onOpenSettings={noop}
+      />,
+    );
+    expect(text(musixmatchHtml)).toContain("Cerca su Musixmatch");
+    expect(text(musixmatchHtml)).toContain("Testi da Musixmatch");
+    expect(musixmatchHtml).toContain("Nessuna chiave API Musixmatch configurata");
+    expect(musixmatchHtml).not.toContain("token Genius");
+
+    const custom = makeSettings({
+      lyricsProvider: "custom",
+      customLyricsSiteName: "Testi Italia",
+      customLyricsUrlTemplate: "file:///tmp/{title}",
+    });
+    const customDraft = createDraft(track, custom);
+    const customHtml = renderToString(
+      <LyricsCard
+        track={track}
+        draft={customDraft}
+        settings={custom}
+        onChangeLyrics={noop}
+        onToggleField={noop}
+        onFetchLyrics={noop}
+        onOpenSettings={noop}
+      />,
+    );
+    expect(text(customHtml)).toContain("Cerca su Testi Italia");
+    expect(customHtml).toContain("deve iniziare con http:// o https://");
+
+    const fallback = makeSettings({ lyricsProvider: "genius", lyricsFallbackEnabled: true });
+    const fallbackDraft = createDraft(track, fallback);
+    fallbackDraft.values.lyrics = "First line";
+    fallbackDraft.lyricsSource = {
+      provider: "lrclib",
+      providerName: "LRCLIB",
+      title: "Bohemian Rhapsody",
+      artist: "Queen",
+      url: "https://lrclib.net/lyrics/1",
+      lyrics: "First line",
+      fallbackUsed: true,
+    };
+    const fallbackHtml = renderToString(
+      <LyricsCard
+        track={track}
+        draft={fallbackDraft}
+        settings={fallback}
+        onChangeLyrics={noop}
+        onToggleField={noop}
+        onFetchLyrics={noop}
+        onOpenSettings={noop}
+      />,
+    );
+    expect(text(fallbackHtml)).toContain("Fonte: Bohemian Rhapsody — Queen");
+    expect(fallbackHtml).toContain("fallback");
+    expect(text(fallbackHtml)).toContain("Apri su LRCLIB");
   });
 
   it("renders the confirmation preview with writes, removals, artwork and backup", () => {

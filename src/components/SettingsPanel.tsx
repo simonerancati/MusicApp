@@ -10,6 +10,15 @@ import type { AppUpdateState } from "../lib/updater";
 import { ALL_FIELD_IDS, FIELD_DEFS, normalizeFieldList } from "../lib/fields";
 import { applyFeaturingFormatting } from "../lib/normalize";
 import {
+  CUSTOM_LYRICS_SITE_PLACEHOLDERS,
+  LYRICS_PROVIDER_OPTIONS,
+  customLyricsSiteName,
+  lyricsFallbackOrder,
+  lyricsProviderLabel,
+  resolveCustomLyricsUrl,
+  validateCustomLyricsTemplate,
+} from "../lib/lyrics";
+import {
   ARTWORK_SIZE_DEFAULT,
   ARTWORK_SIZE_MAX,
   ARTWORK_SIZE_MIN,
@@ -111,6 +120,7 @@ export function SettingsPanel({
   }));
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [showToken, setShowToken] = useState(false);
+  const [showMusixmatchKey, setShowMusixmatchKey] = useState(false);
   const selectedProviderLabel = providerLabel(form.metadataProvider);
   const usesCountry = providerUsesCountry(form.metadataProvider);
   const showUpdates = Boolean(
@@ -122,6 +132,37 @@ export function SettingsPanel({
     "A",
     { placement: form.featuringPlacement, label: form.featuringLabel },
   );
+  const lyricsOrderLabel = lyricsFallbackOrder(
+    form.lyricsProvider,
+    form.lyricsFallbackEnabled,
+  )
+    .map((provider) =>
+      provider === "custom" ? customLyricsSiteName(form) : lyricsProviderLabel(provider),
+    )
+    .join(" → ");
+  const customTemplateError =
+    form.lyricsProvider === "custom"
+      ? validateCustomLyricsTemplate(form.customLyricsUrlTemplate)
+      : null;
+  const customPreviewUrl =
+    form.lyricsProvider === "custom" && !customTemplateError
+      ? resolveCustomLyricsUrl(form.customLyricsUrlTemplate, "Bohemian Rhapsody", "Queen")
+      : null;
+  const lyricsConfigNote =
+    form.lyricsProvider === "genius"
+      ? form.geniusToken.trim().length > 0
+        ? "con il token Genius e, in caso di errore, con la ricerca pubblica"
+        : "con la ricerca pubblica di Genius, senza token"
+      : form.lyricsProvider === "musixmatch"
+        ? form.musixmatchApiKey.trim().length > 0
+          ? "con l'API Musixmatch e, in caso di errore, con il sito pubblico"
+          : "con il sito pubblico di Musixmatch, senza chiave API"
+        : form.lyricsProvider === "lrclib"
+          ? "su LRCLIB, senza chiave API"
+          : form.lyricsProvider === "lyricsovh"
+            ? "su Lyrics.ovh, senza chiave API"
+            : `su ${customLyricsSiteName(form)}`;
+  const autoFetchDescription = `Dopo il match con ${selectedProviderLabel} cerca il testo ${lyricsConfigNote}.`;
 
   const update = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     setForm((previous) => ({ ...previous, [key]: value }));
@@ -220,7 +261,7 @@ export function SettingsPanel({
         </div>
         <p className="settings-note">
           Il provider scelto viene usato per la ricerca, il match automatico e il download della
-          copertina. I testi vengono sempre cercati su Genius.
+          copertina. I testi vengono cercati sul sito configurato nella scheda Testi.
         </p>
       </section>
 
@@ -588,41 +629,227 @@ export function SettingsPanel({
 
       <section className="settings-section" hidden={activeTab !== "lyrics"}>
         <div className="settings-section-head">
-          <h3>Testi (Genius)</h3>
-          <button
-            type="button"
-            className="link-btn"
-            onClick={() => void openExternal("https://genius.com/api-clients")}
-          >
-            Ottieni un token Genius (opzionale) <ExternalLinkIcon size={13} />
-          </button>
+          <h3>Fonte dei testi</h3>
+          <span className="settings-head-note">Sito usato per la ricerca automatica e manuale</span>
         </div>
-        <label className="settings-field">
-          <span>Token API Genius (opzionale)</span>
-          <div className="token-row">
-            <input
-              className="input"
-              type={showToken ? "text" : "password"}
-              placeholder="Incolla qui il Client Access Token"
-              value={form.geniusToken}
-              onChange={(event) => update("geniusToken", event.target.value)}
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <button
-              type="button"
-              className="btn btn-secondary btn-small"
-              onClick={() => setShowToken((visible) => !visible)}
-            >
-              {showToken ? "Nascondi" : "Mostra"}
-            </button>
+        <div className="settings-field">
+          <span>Sito da cui scaricare i testi</span>
+          <div className="segmented lyrics-provider-grid">
+            {LYRICS_PROVIDER_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className={`segmented-item ${form.lyricsProvider === option.value ? "is-active" : ""}`}
+                onClick={() => update("lyricsProvider", option.value)}
+              >
+                <strong>{option.label}</strong>
+                <small>{option.hint}</small>
+              </button>
+            ))}
           </div>
           <small>
-            Puoi lasciarlo vuoto: MusicApp cerca i brani con la ricerca pubblica di Genius.com e
-            scarica il testo dalla pagina. Se inserisci un token, usa prima l'API ufficiale e in
-            caso di errore torna alla ricerca pubblica.
+            Puoi scegliere tra più siti oppure indicare un sito personalizzato con URL e
+            selettore CSS. Le impostazioni di ogni sito restano salvate quando ne cambi un altro.
           </small>
-        </label>
+        </div>
+
+        {form.lyricsProvider === "genius" && (
+          <div className="settings-field">
+            <div className="settings-section-head">
+              <span>Token API Genius (opzionale)</span>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => void openExternal("https://genius.com/api-clients")}
+              >
+                Ottieni un token Genius (opzionale) <ExternalLinkIcon size={13} />
+              </button>
+            </div>
+            <div className="token-row">
+              <input
+                className="input"
+                type={showToken ? "text" : "password"}
+                placeholder="Incolla qui il Client Access Token"
+                value={form.geniusToken}
+                onChange={(event) => update("geniusToken", event.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                onClick={() => setShowToken((visible) => !visible)}
+              >
+                {showToken ? "Nascondi" : "Mostra"}
+              </button>
+            </div>
+            <small>
+              Puoi lasciarlo vuoto: MusicApp cerca i brani con la ricerca pubblica di Genius.com e
+              scarica il testo dalla pagina. Se inserisci un token, usa prima l'API ufficiale e in
+              caso di errore torna alla ricerca pubblica.
+            </small>
+          </div>
+        )}
+
+        {form.lyricsProvider === "musixmatch" && (
+          <div className="settings-field">
+            <div className="settings-section-head">
+              <span>Chiave API Musixmatch (opzionale)</span>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => void openExternal("https://developer.musixmatch.com/")}
+              >
+                Ottieni una chiave API <ExternalLinkIcon size={13} />
+              </button>
+            </div>
+            <div className="token-row">
+              <input
+                className="input"
+                type={showMusixmatchKey ? "text" : "password"}
+                placeholder="Incolla qui la chiave API Musixmatch"
+                value={form.musixmatchApiKey}
+                onChange={(event) => update("musixmatchApiKey", event.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                onClick={() => setShowMusixmatchKey((visible) => !visible)}
+              >
+                {showMusixmatchKey ? "Nascondi" : "Mostra"}
+              </button>
+            </div>
+            <small>
+              Puoi lasciarla vuota: MusicApp usa il sito pubblico di Musixmatch con una sessione
+              web temporanea. Se inserisci una chiave API, usa prima l'API ufficiale e in caso di
+              errore torna al sito pubblico. Il sito pubblico può cambiare nel tempo: in tal caso
+              configura una chiave API oppure attiva il fallback automatico.
+            </small>
+          </div>
+        )}
+
+        {form.lyricsProvider === "lrclib" && (
+          <div className="settings-info-box">
+            <div>
+              <strong>LRCLIB</strong> è un database pubblico di testi sincronizzati e non richiede
+              chiavi API. MusicApp usa i testi non sincronizzati e, se assenti, li ricava dai
+              testi sincronizzati.
+            </div>
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => void openExternal("https://lrclib.net/")}
+            >
+              Apri LRCLIB <ExternalLinkIcon size={13} />
+            </button>
+          </div>
+        )}
+
+        {form.lyricsProvider === "lyricsovh" && (
+          <div className="settings-info-box">
+            <div>
+              <strong>Lyrics.ovh</strong> è un servizio pubblico di testi e non richiede chiavi
+              API. MusicApp prova automaticamente anche il titolo senza parentesi o suffissi di
+              edizione (ad esempio “Remastered”).
+            </div>
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => void openExternal("https://www.lyrics.ovh/")}
+            >
+              Apri Lyrics.ovh <ExternalLinkIcon size={13} />
+            </button>
+          </div>
+        )}
+
+        {form.lyricsProvider === "custom" && (
+          <>
+            <div className="settings-grid">
+              <label className="settings-field">
+                <span>Nome del sito</span>
+                <input
+                  className="input"
+                  type="text"
+                  placeholder="Sito personalizzato"
+                  value={form.customLyricsSiteName}
+                  onChange={(event) => update("customLyricsSiteName", event.target.value)}
+                  maxLength={60}
+                />
+                <small>Compare nei pulsanti e come fonte del testo.</small>
+              </label>
+              <label className="settings-field">
+                <span>Selettore CSS (opzionale)</span>
+                <input
+                  className="input"
+                  type="text"
+                  placeholder="es. div.lyrics, #lyrics, .song-text"
+                  value={form.customLyricsSelector}
+                  onChange={(event) => update("customLyricsSelector", event.target.value)}
+                  maxLength={300}
+                  spellCheck={false}
+                />
+                <small>
+                  Elemento HTML che contiene il testo. Se vuoto, MusicApp prova contenitori comuni
+                  (<code>data-lyrics</code>, <code>.lyrics</code>, <code>main</code>,{" "}
+                  <code>body</code>).
+                </small>
+              </label>
+            </div>
+            <label className="settings-field">
+              <span>URL della pagina del testo</span>
+              <input
+                className={`input ${customTemplateError ? "is-invalid" : ""}`}
+                type="text"
+                placeholder="https://esempio.it/testi/{artist_slug}/{title_slug}"
+                value={form.customLyricsUrlTemplate}
+                onChange={(event) => update("customLyricsUrlTemplate", event.target.value)}
+                maxLength={1000}
+                spellCheck={false}
+              />
+              <small>
+                Placeholder disponibili:{" "}
+                {CUSTOM_LYRICS_SITE_PLACEHOLDERS.map((placeholder, index) => (
+                  <span key={placeholder.token}>
+                    {index > 0 ? ", " : ""}
+                    <code>{placeholder.token}</code> {placeholder.label}
+                  </span>
+                ))}
+                . I valori vengono codificati automaticamente nell'URL.
+              </small>
+            </label>
+            {customTemplateError ? (
+              <p className="settings-error" role="alert">
+                {customTemplateError}
+              </p>
+            ) : customPreviewUrl ? (
+              <p className="settings-note rename-preview">
+                Anteprima URL (esempio Bohemian Rhapsody — Queen):{" "}
+                <code>{customPreviewUrl}</code>
+              </p>
+            ) : null}
+          </>
+        )}
+
+        <div className="settings-field">
+          <span>Fallback automatico</span>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={form.lyricsFallbackEnabled}
+              onChange={(event) => update("lyricsFallbackEnabled", event.target.checked)}
+            />
+            <span>
+              <strong>Se il sito scelto non trova il testo, prova gli altri siti</strong>
+              <small>
+                Ordine di ricerca: <code>{lyricsOrderLabel}</code>. Il sito personalizzato non
+                viene aggiunto automaticamente agli altri siti.
+              </small>
+            </span>
+          </label>
+        </div>
+
         <div className="settings-field">
           <span>Dove salvare il testo</span>
           <div className="segmented">
@@ -648,9 +875,7 @@ export function SettingsPanel({
             />
             <span>
               <strong>Scarica il testo automaticamente</strong>
-              <small>
-                {`Dopo il match con ${selectedProviderLabel} cerca il testo su Genius (con il token se presente, altrimenti con la ricerca pubblica senza token).`}
-              </small>
+              <small>{autoFetchDescription}</small>
             </span>
           </label>
         </div>

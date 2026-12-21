@@ -1,4 +1,4 @@
-import type { AppleTrack, AppSettings } from "../types";
+import type { AppleTrack, AppSettings, TrackFileInfo } from "../types";
 import { normalizeAlbumName } from "./normalize";
 
 export function normalizeForMatch(value: string): string {
@@ -214,7 +214,9 @@ export function rankAppleTracks(
   title: string,
   artist: string,
   settings: AppSettings,
+  preferredAlbum = "",
 ): AppleTrack[] {
+  const preferredKey = preferredAlbum.trim() ? baseAlbumKey(preferredAlbum) : "";
   return tracks
     .map((track, index) => ({
       track,
@@ -223,7 +225,12 @@ export function rankAppleTracks(
     }))
     .sort((a, b) => {
       const singleOrder = Number(isSingleTrack(a.track)) - Number(isSingleTrack(b.track));
-      return singleOrder || b.score - a.score || a.index - b.index;
+      const preferredOrder =
+        preferredKey === ""
+          ? 0
+          : Number(baseAlbumKey(b.track.album) === preferredKey) -
+            Number(baseAlbumKey(a.track.album) === preferredKey);
+      return singleOrder || preferredOrder || b.score - a.score || a.index - b.index;
     })
     .map((entry) => entry.track);
 }
@@ -277,8 +284,58 @@ export interface AppleCandidateAnalysis {
   needsChoice: boolean;
 }
 
+export interface SharedAlbumInfo {
+  key: string;
+  album: string;
+  trackCount: number;
+}
+
+/**
+ * Find albums shared by at least two tracks in a library or search batch.
+ * Tracks are grouped by normalized album plus album artist (falling back to
+ * the track artist), so unrelated "Greatest Hits" collections by different
+ * artists do not influence each other. The returned map is keyed by path.
+ */
+export function findSharedAlbums(
+  tracks: Pick<TrackFileInfo, "path" | "tags">[],
+): Map<string, SharedAlbumInfo> {
+  const groups = new Map<string, { album: string; paths: string[] }>();
+  for (const track of tracks) {
+    const album = track.tags.album?.trim() ?? "";
+    const albumKey = baseAlbumKey(album);
+    if (!album || !albumKey) {
+      continue;
+    }
+    const artist = track.tags.albumArtist?.trim() || track.tags.artist?.trim() || "";
+    const key = `${normalizeForMatch(artist)}::${albumKey}`;
+    const group = groups.get(key);
+    if (group) {
+      group.paths.push(track.path);
+    } else {
+      groups.set(key, { album, paths: [track.path] });
+    }
+  }
+  const shared = new Map<string, SharedAlbumInfo>();
+  for (const [key, group] of groups) {
+    if (group.paths.length < 2) {
+      continue;
+    }
+    const info: SharedAlbumInfo = {
+      key,
+      album: group.album,
+      trackCount: group.paths.length,
+    };
+    for (const path of group.paths) {
+      shared.set(path, info);
+    }
+  }
+  return shared;
+}
+
 /**
  * Decide what auto-match should do with Apple's search results:
+ * - when the tracks being searched share an album, results from that album are
+ *   preferred (even if other albums are also returned);
  * - albums are preferred over singles: singles are ignored as long as at
  *   least one album version exists;
  * - one album (possibly several editions): pick the preferred explicit/deluxe version;
@@ -290,10 +347,18 @@ export function analyzeAppleCandidates(
   title: string,
   artist: string,
   settings: AppSettings,
+  preferredAlbum = "",
 ): AppleCandidateAnalysis {
   const relevant = results.filter((track) => isRelevantAppleTrack(track, title, artist));
   const albums = relevant.filter((track) => !isSingleTrack(track));
-  const candidates = albums.length > 0 ? albums : relevant;
+  let candidates = albums.length > 0 ? albums : relevant;
+  const preferredKey = preferredAlbum.trim() ? baseAlbumKey(preferredAlbum) : "";
+  if (preferredKey) {
+    const preferred = candidates.filter((track) => baseAlbumKey(track.album) === preferredKey);
+    if (preferred.length > 0) {
+      candidates = preferred;
+    }
+  }
   const groups = groupAppleTracksByAlbum(candidates, settings);
   if (groups.length === 0) {
     return { relevant: candidates, groups, choice: null, needsChoice: false };
@@ -309,7 +374,7 @@ export function analyzeAppleCandidates(
   if (albums.length === 0) {
     // Several single releases: avoid a chooser full of singles and take the
     // best-scored one directly.
-    const [choice] = rankAppleTracks(candidates, title, artist, settings);
+    const [choice] = rankAppleTracks(candidates, title, artist, settings, preferredAlbum);
     return { relevant: candidates, groups, choice: choice ?? null, needsChoice: false };
   }
   return { relevant: candidates, groups, choice: null, needsChoice: true };

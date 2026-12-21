@@ -1,11 +1,17 @@
 mod apple;
 mod artwork;
 mod commands;
+mod custom_lyrics;
 mod deezer;
 mod genius;
+mod lrclib;
+mod lyrics;
+mod lyricsovh;
 mod models;
+mod musixmatch;
 mod providers;
 mod tags;
+mod web;
 
 use commands::ApiClient;
 use reqwest::Client;
@@ -32,6 +38,7 @@ pub fn run() {
             commands::search_apple_music,
             commands::fetch_artwork,
             commands::fetch_genius_lyrics,
+            commands::fetch_lyrics,
             commands::apply_tags,
         ])
         .run(tauri::generate_context!())

@@ -5,6 +5,7 @@ import {
   applyFeaturingFormatting,
   backupPathFor,
   extractFeaturing,
+  featuringFreeSearch,
   fileSearchQuery,
   initialValues,
   isMultiArtistAlbum,
@@ -13,6 +14,9 @@ import {
   normalizeAlbumName,
   pathWithFileName,
   thumbnailUrl,
+  withoutFeaturingArtist,
+  withoutFeaturingQuery,
+  withoutFeaturingTitle,
 } from "./normalize";
 import { emptyTagValues } from "./fields";
 import { makeAppleTrack, makeFileInfo } from "./testFixtures";
@@ -310,6 +314,36 @@ describe("featuring formatting", () => {
     expect(apple.title).toBe("Canzone");
     expect(apple.artist).toBe("A feat. B, C");
     expect(apple.albumArtist).toBe("A");
+  });
+});
+
+describe("featuring-free fallback searches", () => {
+  it("removes featuring credits from titles, artists and queries", () => {
+    expect(withoutFeaturingTitle("Canzone (feat. B, C)")).toBe("Canzone");
+    expect(withoutFeaturingTitle("Canzone - feat. B")).toBe("Canzone");
+    expect(withoutFeaturingTitle("Canzone (with B)")).toBe("Canzone");
+    expect(withoutFeaturingTitle("Canzone (Live) [feat. B]")).toBe("Canzone (Live)");
+    expect(withoutFeaturingTitle("Canzone")).toBe("Canzone");
+    expect(withoutFeaturingArtist("A feat. B, C")).toBe("A");
+    expect(withoutFeaturingArtist("A with B")).toBe("A");
+    expect(withoutFeaturingArtist("A & B")).toBe("A & B");
+    expect(withoutFeaturingQuery("Canzone (feat. B) A")).toBe("Canzone A");
+    expect(withoutFeaturingQuery("Canzone A feat. B")).toBe("Canzone A");
+    expect(withoutFeaturingQuery("Canzone A")).toBe("Canzone A");
+  });
+
+  it("builds a cleaned search only when featuring credits are present", () => {
+    expect(
+      featuringFreeSearch("Canzone (feat. B)", "A feat. C", "Canzone (feat. B) A feat. C"),
+    ).toEqual({ title: "Canzone", artist: "A", query: "Canzone A" });
+    expect(
+      featuringFreeSearch("Canzone", "A feat. C", "Canzone A feat. C"),
+    ).toEqual({ title: "Canzone", artist: "A", query: "Canzone A" });
+    expect(featuringFreeSearch("Canzone", "A", "Canzone A")).toBeNull();
+    expect(
+      featuringFreeSearch("", "", "Canzone (feat. B) A"),
+    ).toEqual({ title: "", artist: "", query: "Canzone A" });
+    expect(featuringFreeSearch("", "", "Canzone A")).toBeNull();
   });
 });
 

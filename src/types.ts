@@ -61,12 +61,32 @@ export interface ArtworkPayload {
   sourceUrl: string;
 }
 
-export interface GeniusLyrics {
+export type LyricsProvider = "genius" | "musixmatch" | "lrclib" | "lyricsovh" | "custom";
+
+export interface LyricsRequest {
+  provider: LyricsProvider;
+  title: string;
+  artist: string;
+  fallback: boolean;
+  geniusToken: string;
+  musixmatchApiKey: string;
+  customSiteName: string;
+  customUrlTemplate: string;
+  customSelector: string;
+}
+
+export interface LyricsResult {
+  provider: LyricsProvider;
+  providerName: string;
   title: string;
   artist: string;
   url: string;
   lyrics: string;
+  fallbackUsed: boolean;
 }
+
+/** Backwards-compatible alias for the original Genius-only result type. */
+export type GeniusLyrics = LyricsResult;
 
 export interface TagValues {
   title: string;
@@ -141,7 +161,13 @@ export interface AppSettings {
   fields: FieldId[];
   removeUnselectedTags: boolean;
   artworkSize: number;
+  lyricsProvider: LyricsProvider;
+  lyricsFallbackEnabled: boolean;
   geniusToken: string;
+  musixmatchApiKey: string;
+  customLyricsSiteName: string;
+  customLyricsUrlTemplate: string;
+  customLyricsSelector: string;
   lyricsStorage: LyricsStorage;
   autoFetchLyrics: boolean;
   preferExplicit: boolean;
@@ -163,7 +189,7 @@ export interface TrackDraft {
   selectedFields: FieldId[];
   selectedApple: AppleTrack | null;
   artwork: ArtworkPayload | null;
-  lyricsSource: GeniusLyrics | null;
+  lyricsSource: LyricsResult | null;
   artworkLoading: boolean;
   lyricsLoading: boolean;
   artworkError: string | null;

@@ -80,6 +80,43 @@ pub struct GeniusLyrics {
     pub lyrics: String,
 }
 
+/// Parameters for the multi-provider lyrics search.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricsRequest {
+    pub provider: String,
+    pub title: String,
+    pub artist: String,
+    #[serde(default)]
+    pub fallback: bool,
+    #[serde(default)]
+    pub genius_token: String,
+    #[serde(default)]
+    pub musixmatch_api_key: String,
+    #[serde(default)]
+    pub custom_site_name: String,
+    #[serde(default)]
+    pub custom_url_template: String,
+    #[serde(default)]
+    pub custom_selector: String,
+}
+
+/// Lyrics plus the provider that produced them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricsResult {
+    /// Provider identifier: genius, musixmatch, lrclib, lyricsovh or custom.
+    pub provider: String,
+    /// Human-readable source name (for custom sites, the configured name).
+    pub provider_name: String,
+    pub title: String,
+    pub artist: String,
+    pub url: String,
+    pub lyrics: String,
+    /// True when the selected provider failed and another site succeeded.
+    pub fallback_used: bool,
+}
+
 /// String values as edited in the UI. Numeric fields are validated when applied.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -2,6 +2,12 @@ import type { AppSettings, TrackDraft, TrackFileInfo } from "../types";
 import { lrcPathFor } from "../lib/normalize";
 import { buildTrackPlan } from "../lib/planner";
 import { openExternal } from "../lib/api";
+import {
+  lyricsFallbackOrder,
+  lyricsProviderDisplayName,
+  lyricsProviderLabel,
+  validateCustomLyricsTemplate,
+} from "../lib/lyrics";
 import { AlertIcon, ExternalLinkIcon, LyricsIcon, SearchIcon, SpinnerIcon } from "./Icons";
 
 interface LyricsCardProps {
@@ -24,7 +30,20 @@ export function LyricsCard({
   onOpenSettings,
 }: LyricsCardProps) {
   const selected = draft.selectedFields.includes("lyrics");
-  const tokenPresent = settings.geniusToken.trim().length > 0;
+  const providerName = lyricsProviderDisplayName(settings);
+  const fallbackProviders = lyricsFallbackOrder(
+    settings.lyricsProvider,
+    settings.lyricsFallbackEnabled,
+  ).slice(1);
+  const fallbackLabel = fallbackProviders.map(lyricsProviderLabel).join(", ");
+  const geniusTokenMissing =
+    settings.lyricsProvider === "genius" && settings.geniusToken.trim().length === 0;
+  const musixmatchKeyMissing =
+    settings.lyricsProvider === "musixmatch" && settings.musixmatchApiKey.trim().length === 0;
+  const customTemplateError =
+    settings.lyricsProvider === "custom"
+      ? validateCustomLyricsTemplate(settings.customLyricsUrlTemplate)
+      : null;
   const lyrics = draft.values.lyrics;
   const oldLyrics = track.tags.lyrics?.trim() ?? "";
   const willRemoveOld =
@@ -69,7 +88,7 @@ export function LyricsCard({
             <h2>Testo</h2>
             <span className="badge badge-neutral">{storageLabel}</span>
           </label>
-          <p className="card-sub">Testi da Genius.com, modificabili manualmente.</p>
+          <p className="card-sub">Testi da {providerName}, modificabili manualmente.</p>
         </div>
         <div className="card-head-actions">
           <button
@@ -79,12 +98,12 @@ export function LyricsCard({
             disabled={draft.lyricsLoading}
           >
             {draft.lyricsLoading ? <SpinnerIcon size={14} /> : <SearchIcon size={14} />}
-            Cerca su Genius
+            Cerca su {providerName}
           </button>
         </div>
       </header>
 
-      {!tokenPresent && (
+      {geniusTokenMissing && (
         <div className="inline-alert inline-alert-info">
           <AlertIcon size={16} />
           <span>
@@ -97,11 +116,40 @@ export function LyricsCard({
         </div>
       )}
 
+      {musixmatchKeyMissing && (
+        <div className="inline-alert inline-alert-info">
+          <AlertIcon size={16} />
+          <span>
+            Nessuna chiave API Musixmatch configurata: MusicApp usa il sito pubblico di
+            Musixmatch. Puoi aggiungere una chiave API nelle impostazioni per usare l'API
+            ufficiale.
+          </span>
+          <button type="button" className="link-btn" onClick={onOpenSettings}>
+            Apri impostazioni
+          </button>
+        </div>
+      )}
+
+      {customTemplateError && (
+        <div className="inline-alert inline-alert-warning">
+          <AlertIcon size={16} />
+          <span>
+            {customTemplateError}
+            {fallbackProviders.length > 0
+              ? " Se il sito non è pronto, il fallback proverà gli altri siti integrati."
+              : ""}
+          </span>
+          <button type="button" className="link-btn" onClick={onOpenSettings}>
+            Apri impostazioni
+          </button>
+        </div>
+      )}
+
       <textarea
         className="input lyrics-textarea"
         value={lyrics}
         onChange={(event) => onChangeLyrics(event.target.value)}
-        placeholder="Il testo apparirà qui dopo la ricerca su Genius, oppure incollalo manualmente."
+        placeholder={`Il testo apparirà qui dopo la ricerca su ${providerName}, oppure incollalo manualmente.`}
         spellCheck={false}
         rows={9}
         aria-label="Testo del brano"
@@ -111,7 +159,8 @@ export function LyricsCard({
         <div className="lyrics-status-left">
           {draft.lyricsLoading && (
             <span className="status-line">
-              <SpinnerIcon size={13} /> Ricerca testo su Genius…
+              <SpinnerIcon size={13} /> Ricerca testo su {providerName}…
+              {fallbackLabel ? ` (poi ${fallbackLabel})` : ""}
             </span>
           )}
           {!draft.lyricsLoading && draft.lyricsError && (
@@ -122,12 +171,16 @@ export function LyricsCard({
           {!draft.lyricsLoading && !draft.lyricsError && draft.lyricsSource && (
             <span className="status-line status-success">
               <LyricsIcon size={13} /> Fonte: {draft.lyricsSource.title} — {draft.lyricsSource.artist}
+              {draft.lyricsSource.fallbackUsed && (
+                <span className="badge badge-tiny badge-neutral">fallback</span>
+              )}
               <button
                 type="button"
                 className="link-btn"
                 onClick={() => void openExternal(draft.lyricsSource?.url ?? "")}
               >
-                Apri su Genius <ExternalLinkIcon size={12} />
+                Apri su {draft.lyricsSource.providerName || providerName}{" "}
+                <ExternalLinkIcon size={12} />
               </button>
             </span>
           )}

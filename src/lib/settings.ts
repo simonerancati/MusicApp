@@ -3,10 +3,12 @@ import type {
   FeaturingLabel,
   FeaturingPlacement,
   FieldId,
+  LyricsProvider,
   LyricsStorage,
   MetadataProvider,
 } from "../types";
 import { ALL_FIELD_IDS, isFieldId, normalizeFieldList } from "./fields";
+import { isLyricsProvider } from "./lyrics";
 import { DEFAULT_RENAME_TEMPLATE } from "./rename";
 
 export const SETTINGS_STORAGE_KEY = "musicapp.settings.v1";
@@ -18,7 +20,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fields: [...ALL_FIELD_IDS],
   removeUnselectedTags: true,
   artworkSize: 1500,
+  lyricsProvider: "genius",
+  lyricsFallbackEnabled: true,
   geniusToken: "",
+  musixmatchApiKey: "",
+  customLyricsSiteName: "",
+  customLyricsUrlTemplate: "",
+  customLyricsSelector: "",
   lyricsStorage: "embedded",
   autoFetchLyrics: true,
   preferExplicit: true,
@@ -98,6 +106,20 @@ function sanitizeLyricsStorage(value: unknown): LyricsStorage {
     : DEFAULT_SETTINGS.lyricsStorage;
 }
 
+function sanitizeLyricsProvider(value: unknown): LyricsProvider {
+  return isLyricsProvider(value) ? value : DEFAULT_SETTINGS.lyricsProvider;
+}
+
+function sanitizeText(value: unknown, fallback: string, maxLength: number): string {
+  if (typeof value !== "string") {
+    return fallback;
+  }
+  return value
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim()
+    .slice(0, maxLength);
+}
+
 function sanitizeFeaturingPlacement(value: unknown): FeaturingPlacement {
   return value === "artist" ? "artist" : "title";
 }
@@ -136,7 +158,10 @@ function sanitizeRenameTemplate(value: unknown): string {
 /** Coerce arbitrary input (e.g. parsed localStorage) into valid settings. */
 export function sanitizeSettings(input: unknown): AppSettings {
   const raw = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-  const token = typeof raw.geniusToken === "string" ? raw.geniusToken.trim() : DEFAULT_SETTINGS.geniusToken;
+  const token =
+    typeof raw.geniusToken === "string"
+      ? raw.geniusToken.trim().slice(0, 500)
+      : DEFAULT_SETTINGS.geniusToken;
   return {
     metadataProvider: sanitizeMetadataProvider(raw.metadataProvider),
     country: sanitizeCountry(raw.country),
@@ -144,7 +169,32 @@ export function sanitizeSettings(input: unknown): AppSettings {
     fields: sanitizeFields(raw.fields),
     removeUnselectedTags: asBoolean(raw.removeUnselectedTags, DEFAULT_SETTINGS.removeUnselectedTags),
     artworkSize: clampNumber(raw.artworkSize, DEFAULT_SETTINGS.artworkSize, ARTWORK_SIZE_MIN, ARTWORK_SIZE_MAX),
+    lyricsProvider: sanitizeLyricsProvider(raw.lyricsProvider),
+    lyricsFallbackEnabled: asBoolean(
+      raw.lyricsFallbackEnabled,
+      DEFAULT_SETTINGS.lyricsFallbackEnabled,
+    ),
     geniusToken: token,
+    musixmatchApiKey: sanitizeText(
+      raw.musixmatchApiKey,
+      DEFAULT_SETTINGS.musixmatchApiKey,
+      200,
+    ),
+    customLyricsSiteName: sanitizeText(
+      raw.customLyricsSiteName,
+      DEFAULT_SETTINGS.customLyricsSiteName,
+      60,
+    ),
+    customLyricsUrlTemplate: sanitizeText(
+      raw.customLyricsUrlTemplate,
+      DEFAULT_SETTINGS.customLyricsUrlTemplate,
+      1000,
+    ),
+    customLyricsSelector: sanitizeText(
+      raw.customLyricsSelector,
+      DEFAULT_SETTINGS.customLyricsSelector,
+      300,
+    ),
     lyricsStorage: sanitizeLyricsStorage(raw.lyricsStorage),
     autoFetchLyrics: asBoolean(raw.autoFetchLyrics, DEFAULT_SETTINGS.autoFetchLyrics),
     preferExplicit: asBoolean(raw.preferExplicit, DEFAULT_SETTINGS.preferExplicit),

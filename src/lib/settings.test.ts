@@ -30,6 +30,12 @@ describe("settings", () => {
     expect(DEFAULT_SETTINGS.useVariousArtistsForMultiArtistAlbums).toBe(false);
     expect(DEFAULT_SETTINGS.featuringPlacement).toBe("title");
     expect(DEFAULT_SETTINGS.featuringLabel).toBe("feat.");
+    expect(DEFAULT_SETTINGS.lyricsProvider).toBe("genius");
+    expect(DEFAULT_SETTINGS.lyricsFallbackEnabled).toBe(true);
+    expect(DEFAULT_SETTINGS.musixmatchApiKey).toBe("");
+    expect(DEFAULT_SETTINGS.customLyricsSiteName).toBe("");
+    expect(DEFAULT_SETTINGS.customLyricsUrlTemplate).toBe("");
+    expect(DEFAULT_SETTINGS.customLyricsSelector).toBe("");
     expect(DEFAULT_SETTINGS.autoRenameFiles).toBe(false);
     expect(DEFAULT_SETTINGS.renameTemplate).toBe("{artist} - {album} - {title}");
     expect(DEFAULT_SETTINGS.writeId3v1).toBe(true);
@@ -46,6 +52,12 @@ describe("settings", () => {
       removeUnselectedTags: "yes",
       lyricsStorage: "nope",
       geniusToken: "  abc  ",
+      lyricsProvider: "musixmatch",
+      lyricsFallbackEnabled: false,
+      musixmatchApiKey: "  key\u0000  ",
+      customLyricsSiteName: "  Testi & Co\u0007 ",
+      customLyricsUrlTemplate: " https://example.test/{artist}/{title} ",
+      customLyricsSelector: "  div.lyrics  ",
       preferExplicit: false,
       preferDeluxe: false,
       useVariousArtistsForMultiArtistAlbums: true,
@@ -63,6 +75,12 @@ describe("settings", () => {
     expect(clean.removeUnselectedTags).toBe(true);
     expect(clean.lyricsStorage).toBe("embedded");
     expect(clean.geniusToken).toBe("abc");
+    expect(clean.lyricsProvider).toBe("musixmatch");
+    expect(clean.lyricsFallbackEnabled).toBe(false);
+    expect(clean.musixmatchApiKey).toBe("key");
+    expect(clean.customLyricsSiteName).toBe("Testi & Co");
+    expect(clean.customLyricsUrlTemplate).toBe("https://example.test/{artist}/{title}");
+    expect(clean.customLyricsSelector).toBe("div.lyrics");
     expect(clean.preferExplicit).toBe(false);
     expect(clean.preferDeluxe).toBe(false);
     expect(clean.useVariousArtistsForMultiArtistAlbums).toBe(true);
@@ -106,6 +124,21 @@ describe("settings", () => {
     expect(
       sanitizeSettings({ featuringPlacement: "nope", featuringLabel: "nope" }),
     ).toMatchObject({ featuringPlacement: "title", featuringLabel: "feat." });
+  });
+
+  it("sanitizes lyrics provider settings and defaults invalid values", () => {
+    expect(sanitizeSettings({}).lyricsProvider).toBe("genius");
+    expect(sanitizeSettings({}).lyricsFallbackEnabled).toBe(true);
+    expect(sanitizeSettings({ lyricsProvider: "spotify" }).lyricsProvider).toBe("genius");
+    expect(sanitizeSettings({ lyricsProvider: "lrclib" }).lyricsProvider).toBe("lrclib");
+    expect(sanitizeSettings({ lyricsProvider: "lyricsovh" }).lyricsProvider).toBe("lyricsovh");
+    expect(sanitizeSettings({ lyricsProvider: "custom" }).lyricsProvider).toBe("custom");
+    expect(sanitizeSettings({ lyricsFallbackEnabled: "no" }).lyricsFallbackEnabled).toBe(true);
+    expect(
+      sanitizeSettings({
+        customLyricsUrlTemplate: `https://example.test/${"x".repeat(1200)}`,
+      }).customLyricsUrlTemplate.length,
+    ).toBe(1000);
   });
 
   it("returns defaults when nothing is stored or JSON is corrupted", () => {

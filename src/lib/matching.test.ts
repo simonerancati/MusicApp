@@ -3,6 +3,7 @@ import {
   analyzeAppleCandidates,
   baseAlbumKey,
   baseTitleForMatch,
+  findSharedAlbums,
   groupAppleTracksByAlbum,
   isCleanedTrack,
   isDeluxeTrack,
@@ -14,7 +15,7 @@ import {
   variantLabel,
   versionPreferenceScore,
 } from "./matching";
-import { makeAppleTrack, makeSettings } from "./testFixtures";
+import { makeAppleTrack, makeFileInfo, makeSettings } from "./testFixtures";
 
 const settings = makeSettings();
 
@@ -269,5 +270,159 @@ describe("album grouping and auto-match analysis", () => {
     expect(analysis.choice).toBeNull();
     expect(analysis.needsChoice).toBe(false);
     expect(analysis.relevant).toHaveLength(0);
+  });
+
+  it("prefers the album shared by the tracks being searched", () => {
+    const results = [
+      makeAppleTrack({ collectionId: 1, album: "Greatest Hits" }),
+      makeAppleTrack({ collectionId: 2, album: "A Night at the Opera" }),
+      makeAppleTrack({ collectionId: 3, album: "Live at Wembley" }),
+    ];
+    const withoutPreference = analyzeAppleCandidates(
+      results,
+      "Bohemian Rhapsody",
+      "Queen",
+      settings,
+    );
+    expect(withoutPreference.needsChoice).toBe(true);
+    const analysis = analyzeAppleCandidates(
+      results,
+      "Bohemian Rhapsody",
+      "Queen",
+      settings,
+      "A Night at the Opera",
+    );
+    expect(analysis.needsChoice).toBe(false);
+    expect(analysis.choice?.collectionId).toBe(2);
+    expect(analysis.relevant.every((track) => track.album === "A Night at the Opera")).toBe(true);
+  });
+
+  it("prefers the shared album even when its editions differ", () => {
+    const results = [
+      makeAppleTrack({ collectionId: 1, album: "Greatest Hits" }),
+      makeAppleTrack({
+        collectionId: 2,
+        album: "A Night at the Opera",
+        explicit: "notExplicit",
+      }),
+      makeAppleTrack({
+        collectionId: 3,
+        album: "A Night at the Opera (Deluxe Edition)",
+        explicit: "explicit",
+      }),
+    ];
+    const analysis = analyzeAppleCandidates(
+      results,
+      "Bohemian Rhapsody",
+      "Queen",
+      makeSettings({ preferExplicit: true, preferDeluxe: true }),
+      "A Night at the Opera",
+    );
+    expect(analysis.needsChoice).toBe(false);
+    expect(analysis.choice?.collectionId).toBe(3);
+  });
+
+  it("falls back to the normal chooser when the shared album is not in the results", () => {
+    const results = [
+      makeAppleTrack({ collectionId: 1, album: "Greatest Hits" }),
+      makeAppleTrack({ collectionId: 2, album: "Live at Wembley" }),
+    ];
+    const analysis = analyzeAppleCandidates(
+      results,
+      "Bohemian Rhapsody",
+      "Queen",
+      settings,
+      "A Night at the Opera",
+    );
+    expect(analysis.needsChoice).toBe(true);
+    expect(analysis.groups).toHaveLength(2);
+  });
+});
+
+describe("shared album detection", () => {
+  it("groups tracks with the same album and album artist", () => {
+    const first = makeFileInfo(
+      { title: "Bohemian Rhapsody", artist: "Queen", album: "A Night at the Opera" },
+      { path: "/music/01.mp3" },
+    );
+    const second = makeFileInfo(
+      { title: "Love of My Life", artist: "Queen", album: "A Night at the Opera (Deluxe)" },
+      { path: "/music/02.mp3" },
+    );
+    const other = makeFileInfo(
+      { title: "Dancing Queen", artist: "ABBA", album: "Arrival" },
+      { path: "/music/03.mp3" },
+    );
+    const shared = findSharedAlbums([first, second, other]);
+    expect(shared.get(first.path)).toMatchObject({
+      album: "A Night at the Opera",
+      trackCount: 2,
+    });
+    expect(shared.get(second.path)?.key).toBe(shared.get(first.path)?.key);
+    expect(shared.has(other.path)).toBe(false);
+  });
+
+  it("does not group different artists with the same generic album title", () => {
+    const queen = makeFileInfo(
+      { title: "Bohemian Rhapsody", artist: "Queen", album: "Greatest Hits" },
+      { path: "/music/queen.mp3" },
+    );
+    const abba = makeFileInfo(
+      { title: "Dancing Queen", artist: "ABBA", album: "Greatest Hits" },
+      { path: "/music/abba.mp3" },
+    );
+    expect(findSharedAlbums([queen, abba]).size).toBe(0);
+  });
+
+  it("uses the album artist for compilation tracks", () => {
+    const first = makeFileInfo(
+      {
+        title: "Song One",
+        artist: "Artist A",
+        album: "Hits",
+        albumArtist: "Various Artists",
+      },
+      { path: "/music/a.mp3" },
+    );
+    const second = makeFileInfo(
+      {
+        title: "Song Two",
+        artist: "Artist B",
+        album: "Hits",
+        albumArtist: "Various Artists",
+      },
+      { path: "/music/b.mp3" },
+    );
+    const shared = findSharedAlbums([first, second]);
+    expect(shared.get(first.path)?.trackCount).toBe(2);
+    expect(shared.get(second.path)?.album).toBe("Hits");
+  });
+
+  it("ignores single tracks and tracks without an album tag", () => {
+    const untagged = makeFileInfo({ title: "Song" }, { path: "/music/1.mp3" });
+    const other = makeFileInfo({ title: "Other" }, { path: "/music/2.mp3" });
+    expect(findSharedAlbums([untagged, other]).size).toBe(0);
+    const album = makeFileInfo(
+      { title: "Song", artist: "A", album: "Album" },
+      { path: "/music/3.mp3" },
+    );
+    expect(findSharedAlbums([album]).size).toBe(0);
+  });
+
+  it("ranks the preferred album first in search results", () => {
+    const greatest = makeAppleTrack({ trackId: 1, collectionId: 1, album: "Greatest Hits" });
+    const opera = makeAppleTrack({
+      trackId: 2,
+      collectionId: 2,
+      album: "A Night at the Opera",
+    });
+    const ranked = rankAppleTracks(
+      [greatest, opera],
+      "Bohemian Rhapsody",
+      "Queen",
+      settings,
+      "A Night at the Opera",
+    );
+    expect(ranked[0]).toBe(opera);
   });
 });

@@ -11,9 +11,16 @@ import type {
 } from "./types";
 import { ALL_FIELD_IDS, normalizeFieldList } from "./lib/fields";
 import { loadSettings, saveSettings } from "./lib/settings";
-import { analyzeAppleCandidates } from "./lib/matching";
-import { appleValues, buildSearchQuery, fileSearchQuery, mergeAppleValues } from "./lib/normalize";
+import { analyzeAppleCandidates, findSharedAlbums, rankAppleTracks } from "./lib/matching";
+import {
+  appleValues,
+  buildSearchQuery,
+  featuringFreeSearch,
+  fileSearchQuery,
+  mergeAppleValues,
+} from "./lib/normalize";
 import { providerLabel, resolveProviderForUrl } from "./lib/providers";
+import { buildLyricsRequest, lyricsProviderDisplayName } from "./lib/lyrics";
 import {
   buildTrackPlan,
   createDraft,
@@ -24,7 +31,7 @@ import {
   applyTags,
   errorMessage,
   fetchArtwork,
-  fetchGeniusLyrics,
+  fetchLyrics,
   pickAudioFiles,
   pickMusicFolders,
   scanMusicFiles,
@@ -386,16 +393,48 @@ export default function App() {
       // "title artist" one; a manually typed query is split by the backend.
       const autoQuery = buildSearchQuery({ title, artist });
       const useHints = trimmed.toLowerCase() === autoQuery.toLowerCase();
-      const results = await searchMetadata(
-        cfg.metadataProvider,
-        trimmed,
-        cfg.country,
-        cfg.searchLimit,
-        useHints ? title : "",
-        useHints ? artist : "",
-      );
+      const searchWith = (searchQuery: string, hintTitle: string, hintArtist: string) =>
+        searchMetadata(
+          cfg.metadataProvider,
+          searchQuery,
+          cfg.country,
+          cfg.searchLimit,
+          hintTitle,
+          hintArtist,
+        );
+      let effectiveTitle = useHints ? title : "";
+      let effectiveArtist = useHints ? artist : "";
+      let results = await searchWith(trimmed, effectiveTitle, effectiveArtist);
       if (searchRequestRef.current[path] !== requestId) {
         return;
+      }
+      if (results.length === 0) {
+        // A featuring credit in the tags can hide otherwise valid results:
+        // retry once with the song title/artist without featuring credits.
+        const fallback = featuringFreeSearch(effectiveTitle, effectiveArtist, trimmed);
+        if (fallback) {
+          const fallbackResults = await searchWith(
+            fallback.query,
+            fallback.title,
+            fallback.artist,
+          );
+          if (searchRequestRef.current[path] !== requestId) {
+            return;
+          }
+          results = fallbackResults;
+          effectiveTitle = fallback.title;
+          effectiveArtist = fallback.artist;
+        }
+      }
+      const sharedAlbum = findSharedAlbums(tracksRef.current).get(path);
+      if (sharedAlbum && results.length > 1) {
+        results = rankAppleTracks(
+          results,
+          effectiveTitle || title,
+          effectiveArtist || artist,
+          cfg,
+          sharedAlbum.album,
+        );
       }
       const current = searchStatesRef.current[path];
       if (!current || current.query !== query || !current.loading) {
@@ -477,7 +516,11 @@ export default function App() {
         },
       ),
     );
-    const token = cfg.geniusToken.trim();
+    const lyricsRequest = buildLyricsRequest(
+      cfg,
+      mergedValues.title,
+      mergedValues.artist,
+    );
     const shouldFetchLyrics = cfg.autoFetchLyrics;
     const lyricsRequestId = nextRequestId(lyricsRequestRef, path);
 
@@ -522,7 +565,7 @@ export default function App() {
 
     let lyricsPromise: Promise<void> = Promise.resolve();
     if (shouldFetchLyrics) {
-      lyricsPromise = fetchGeniusLyrics(mergedValues.title, mergedValues.artist, token)
+      lyricsPromise = fetchLyrics(lyricsRequest)
         .then((result) => {
           if (lyricsRequestRef.current[path] !== lyricsRequestId) {
             return;
@@ -561,7 +604,6 @@ export default function App() {
     }
     const draft = getDraft(track);
     const cfg = settingsRef.current;
-    const token = cfg.geniusToken.trim();
     const title = draft.values.title.trim();
     const artist = draft.values.artist.trim();
     if (!title && !artist) {
@@ -573,7 +615,7 @@ export default function App() {
     const requestId = nextRequestId(lyricsRequestRef, path);
     patchDraft(path, { lyricsLoading: true, lyricsError: null });
     try {
-      const result = await fetchGeniusLyrics(title, artist, token);
+      const result = await fetchLyrics(buildLyricsRequest(cfg, title, artist));
       if (lyricsRequestRef.current[path] !== requestId) {
         return;
       }
@@ -645,10 +687,17 @@ export default function App() {
     path: string,
     track: TrackFileInfo,
     results: AppleTrack[],
+    matchTitle = track.tags.title?.trim() ?? "",
+    matchArtist = track.tags.artist?.trim() ?? "",
+    preferredAlbum = "",
   ): Promise<"matched" | "choice" | "none"> => {
-    const title = track.tags.title?.trim() ?? "";
-    const artist = track.tags.artist?.trim() ?? "";
-    const analysis = analyzeAppleCandidates(results, title, artist, settingsRef.current);
+    const analysis = analyzeAppleCandidates(
+      results,
+      matchTitle,
+      matchArtist,
+      settingsRef.current,
+      preferredAlbum,
+    );
     if (analysis.needsChoice) {
       patchDraft(path, {
         albumCandidates: analysis.relevant,
@@ -674,6 +723,7 @@ export default function App() {
     }
     cancelBatchRef.current = false;
     updateBusy({ label, current: 0, total: paths.length, cancelable: true });
+    const sharedAlbums = findSharedAlbums(tracksRef.current);
     const ambiguous: string[] = [];
     let matched = 0;
     let failed = 0;
@@ -692,6 +742,8 @@ export default function App() {
       }
       getDraft(track);
       const title = track.tags.title?.trim() ?? "";
+      const artist = track.tags.artist?.trim() ?? "";
+      const preferredAlbum = sharedAlbums.get(path)?.album ?? "";
       const query = fileSearchQuery(track);
       patchDraft(path, { autoMatchError: null });
       if (!title) {
@@ -721,13 +773,55 @@ export default function App() {
           cfg.country,
           cfg.searchLimit,
           title,
-          track.tags.artist?.trim() ?? "",
+          artist,
         );
         const currentSearch = searchStatesRef.current[path];
         if (currentSearch && currentSearch.query === query) {
           setSearchFor(path, { query, results, loading: false, error: null, searched: true });
         }
-        const outcome = await analyseAndApply(path, track, results);
+        let outcome = await analyseAndApply(
+          path,
+          track,
+          results,
+          title,
+          artist,
+          preferredAlbum,
+        );
+        if (outcome === "none") {
+          // No pertinent result with the featuring credit in the tags: retry
+          // with the plain song title and main artist.
+          const fallback = featuringFreeSearch(title, artist, query);
+          if (fallback) {
+            const fallbackResults = await searchMetadata(
+              cfg.metadataProvider,
+              fallback.query,
+              cfg.country,
+              cfg.searchLimit,
+              fallback.title,
+              fallback.artist,
+            );
+            if (fallbackResults.length > 0) {
+              const latestSearch = searchStatesRef.current[path];
+              if (latestSearch && latestSearch.query === query) {
+                setSearchFor(path, {
+                  query,
+                  results: fallbackResults,
+                  loading: false,
+                  error: null,
+                  searched: true,
+                });
+              }
+            }
+            outcome = await analyseAndApply(
+              path,
+              track,
+              fallbackResults,
+              fallback.title,
+              fallback.artist,
+              preferredAlbum,
+            );
+          }
+        }
         if (outcome === "matched") {
           matched += 1;
         } else if (outcome === "choice") {
@@ -1041,7 +1135,10 @@ export default function App() {
           </div>
           <div>
             <div className="brand-name">MusicApp</div>
-            <div className="brand-sub">{providerLabel(settings.metadataProvider)} · Genius</div>
+            <div className="brand-sub">
+              {providerLabel(settings.metadataProvider)} ·{" "}
+              {lyricsProviderDisplayName(settings)}
+            </div>
           </div>
         </div>
         <div className="spacer" />
@@ -1132,6 +1229,7 @@ export default function App() {
           ) : (
             <EmptyState
               provider={settings.metadataProvider}
+              lyricsProvider={lyricsProviderDisplayName(settings)}
               onImportFiles={() => void handleImport("files")}
               onImportFolders={() => void handleImport("folders")}
               disabled={busy != null}

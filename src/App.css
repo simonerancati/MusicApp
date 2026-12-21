@@ -1918,6 +1918,50 @@ textarea.input {
   overflow-wrap: anywhere;
 }
 
+.settings-head-note {
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.settings-info-box {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.settings-info-box strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.settings-info-box .link-btn {
+  flex-shrink: 0;
+}
+
+.settings-error {
+  margin: 0;
+  color: #ff9b9b;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.input.is-invalid {
+  border-color: rgba(255, 120, 120, 0.65);
+}
+
+.segmented.lyrics-provider-grid {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
 .update-panel {
   display: flex;
   flex-direction: column;

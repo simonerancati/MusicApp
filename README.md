@@ -3,7 +3,8 @@
 Desktop app (Tauri v2 + React + TypeScript) that completes the tags of **MP3** and
 **FLAC** files using metadata and cover art from a configurable provider —
 **Apple Music** (public iTunes Search API, default) or **Deezer** (public Deezer
-API) — and lyrics from **Genius.com**.
+API) — and lyrics from **Genius.com**, **Musixmatch**, **LRCLIB**, **Lyrics.ovh**
+or a **custom site** you configure.
 
 Every change is previewed and confirmed before anything is written to disk.
 
@@ -23,6 +24,9 @@ Every change is previewed and confirmed before anything is written to disk.
   it into view. Arrow keys keep their normal behavior while typing in input
   fields and while a dialog is open.
 - **Auto-match** ranks relevant provider results by:
+  - **shared album**: when several tracks being searched (or already in the
+    library) belong to the same album, results from that album are preferred so
+    the songs are matched to the common album instead of opening a chooser;
   - **albums before singles** (album releases are always listed first in search
     results and preferred by auto-match);
   - title/artist similarity (accent- and case-insensitive);
@@ -30,6 +34,10 @@ Every change is previewed and confirmed before anything is written to disk.
     itself carries that qualifier;
   - **Explicit** preference (configurable);
   - **Deluxe edition** preference (configurable).
+- **Featuring-free search fallback**: if a tag contains featuring credits (for
+  example `Song (feat. B)` or `A feat. B`) and the first search returns no
+  results (or no pertinent result during auto-match), MusicApp retries with the
+  title and main artist without featuring credits.
 - **Apple Music search fallback**: if Apple's combined `title artist` search
   returns no pertinent result (some new releases and deep album tracks are not
   in the search index), MusicApp retries with the artist's discography via the
@@ -63,13 +71,21 @@ Every change is previewed and confirmed before anything is written to disk.
   of 1800px). The image returned by the provider is stored **as-is**, even when
   its dimensions differ from the requested size; the actual width×height is
   shown in the UI and preview.
-- **Lyrics** are searched on Genius and extracted from the song page. A free
-  Genius API Client Access Token is **optional**: without a token MusicApp uses
-  Genius's public website search; if a token is configured the official API is
-  tried first and the public search is used as fallback. When Genius/Cloudflare
-  challenges a direct HTTP client request, MusicApp automatically retries with
-  the system `curl` binary, so lyrics still load on macOS, Linux and Windows
-  10+. Storage is configurable:
+- **Lyrics** can be downloaded from several sites, chosen in Settings → Testi:
+  - **Genius** — public website search by default; an optional Genius API
+    Client Access Token enables the official API first with public search as
+    fallback;
+  - **Musixmatch** — public website flow by default; an optional Musixmatch API
+    key enables the official API first with the public site as fallback;
+  - **LRCLIB** — open lyrics database, no API key required;
+  - **Lyrics.ovh** — public API, no API key required;
+  - **Custom site** — configurable name, URL template (`{title}`, `{artist}`,
+    `{query}`, `{title_slug}`, `{artist_slug}`) and optional CSS selector.
+  The selected site is tried first; an optional **automatic fallback** then
+  tries the other built-in sites (a custom site is never added implicitly).
+  When a site challenges a direct HTTP client request, MusicApp automatically
+  retries with the system `curl` binary, so lyrics still load on macOS, Linux
+  and Windows 10+. Storage is configurable:
   - embedded in the file (ID3v2 `USLT` for MP3, `LYRICS` for FLAC);
   - sidecar `.lrc` file next to the track;
   - both.
@@ -117,11 +133,12 @@ Every change is previewed and confirmed before anything is written to disk.
 - Node.js 20+ and npm
 - Rust (stable) and the [Tauri v2 system prerequisites](https://v2.tauri.app/start/prerequisites/)
   for your OS (on macOS: Xcode Command Line Tools)
-- A system `curl` binary for the Genius fallback downloader (preinstalled on
+- A system `curl` binary for the lyrics fallback downloader (preinstalled on
   macOS and Linux, included in Windows 10 1803+)
-- A Genius API Client Access Token is optional and only needed to use the
-  official Genius API instead of the public website search. Deezer needs no API
-  key or token.
+- Lyrics need no API key: Genius and Musixmatch work through their public
+  websites, LRCLIB and Lyrics.ovh through their public APIs. A Genius token
+  and/or Musixmatch API key are optional and only enable the official APIs.
+  Deezer needs no API key or token.
 
 An `.npmrc` with `legacy-peer-deps=true` is included so `npm install` resolves
 the React 19 / Vitest 4 peer dependency graph on npm 9.
@@ -264,15 +281,19 @@ Actions workflow on every push and attached to the GitHub Release:
    tags**. If Apple Music finds nothing, the app automatically retries with the
    artist's discography and a title-only search before giving up.
 3. Pick a provider result, or press **Match automatico**:
+   - when several tracks share the same album, results from that album are
+     preferred;
    - one album group → the preferred version (Explicit / Deluxe when enabled)
      is applied and artwork is downloaded;
    - several album groups → the **album chooser** opens (a queue in batch
      auto-match); singles are excluded from the chooser;
    - only singles → the best-ranked single is applied without opening a chooser;
+   - featuring credits in the tags are removed automatically for a second search
+     attempt if the first one finds nothing;
    - no relevant result or missing title tag → a clear message is shown instead
      of guessing.
 4. Fetch lyrics manually from the lyrics panel, or let them be fetched
-   automatically after a match. No token is required; a token is optional.
+   automatically after a match from the site selected in Settings → Testi.
 5. Review or edit values and field checkboxes, then press **Applica brano** or
    **Applica tutti**. The confirmation dialog lists writes, removals, artwork,
    sidecar lyrics, automatic rename and backup path. Confirm to write.
@@ -304,27 +325,50 @@ Aggiornamenti) with segmented controls and sliders for numeric options.
 | Auto-rename files | off | Rename the audio file after tags are written. |
 | Rename template | `{artist} - {album} - {title}` | File name template; placeholders `{artist}`, `{album}`, `{title}`, `{trackNumber}`, `{year}`, `{genre}`. |
 | Artwork size | `1500` | Requested square size (500–3000). Used as `{size}x{size}bb` for Apple Music and `{size}x{size}-…jpg` for Deezer (max 1800px). Returned image is kept as-is regardless of dimensions. |
+| Lyrics provider | `Genius` | Site used for automatic and manual lyrics search: `Genius`, `Musixmatch`, `LRCLIB`, `Lyrics.ovh` or `Sito personalizzato`. |
+| Lyrics fallback | on | If the selected site fails, try the other built-in sites in order (the custom site is never added automatically). |
 | Genius token | empty | Optional Genius API Client Access Token. |
+| Musixmatch API key | empty | Optional Musixmatch API key; without it the public Musixmatch website flow is used. |
+| Custom site name | empty | Display name shown in buttons and as lyrics source (defaults to `Sito personalizzato`). |
+| Custom site URL | empty | URL template with `{title}`, `{artist}`, `{query}`, `{title_slug}`, `{artist_slug}`; only `http://` and `https://` are allowed. |
+| Custom site CSS selector | empty | Optional selector for the element containing the lyrics; common containers are tried automatically when empty. |
 | Lyrics storage | Embedded | Embedded, `.lrc` sidecar, or both. In sidecar-only mode embedded lyrics are removed. |
-| Auto-fetch lyrics | on | After a match from the selected provider, search Genius automatically (official API with token, otherwise public search). |
+| Auto-fetch lyrics | on | After a match from the selected provider, search the configured lyrics site automatically (with optional fallback). |
 | Recursive scan | on | Include subfolders when importing folders. |
 | Search on select | on | Run a search on the selected provider (from file tags) when a track is selected. |
 
-### Genius without a token
+### Lyrics providers
 
-Lyrics work even with an empty token field: MusicApp queries Genius's public
-website search (`https://genius.com/api/search/song?q=…`), picks the best match
-and scrapes the lyrics from the song page. If you want to use the official API,
-create a client at <https://genius.com/api-clients> and copy its **Client Access
-Token** into Settings → Testi (Genius). If a configured token is rejected, the
-app falls back to the public search. The token is stored locally in
-`localStorage`.
+- **Genius** works even with an empty token field: MusicApp queries Genius's
+  public website search (`https://genius.com/api/search/song?q=…`), picks the
+  best match and scrapes the lyrics from the song page. To use the official
+  API, create a client at <https://genius.com/api-clients> and copy its
+  **Client Access Token** into Settings → Testi (Genius). If a configured token
+  is rejected, the app falls back to the public search.
+- **Musixmatch** uses the public signed web flow of musixmatch.com by default
+  (temporary session token, `track.search` and `track.lyrics.get`, strict
+  artist/title scoring to avoid covers). If you have a Musixmatch developer
+  key, enter it in Settings → Testi (Musixmatch) to try the official API first;
+  on error the public flow is used.
+- **LRCLIB** queries `https://lrclib.net/api/search` and uses plain lyrics,
+  deriving them from synced LRC lyrics when plain ones are missing.
+- **Lyrics.ovh** queries `https://api.lyrics.ovh/v1/{artist}/{title}`,
+  automatically retrying cleaned title variants (without parentheticals,
+  edition suffixes or featuring credits).
+- **Custom site** resolves your URL template with URL-encoded placeholders
+  (`{title}`, `{artist}`, `{query}`) or lowercase slugs (`{title_slug}`,
+  `{artist_slug}`), downloads the page and extracts the lyrics from your CSS
+  selector. If the selector is empty, common containers (`data-lyrics`,
+  `.lyrics`, `main`, `body`, …) are tried. Only `http://` and `https://` URLs
+  are accepted.
 
-Genius.com is protected by Cloudflare: some native HTTP/TLS client
+Genius and Musixmatch are protected by Cloudflare: some native HTTP/TLS client
 fingerprints are answered with `403 Forbidden` even with browser headers. When
-the in-app request is blocked, MusicApp retries the same Genius URL with the
-system `curl` binary (no shell is involved; arguments are passed directly) and
-parses the response normally.
+the in-app request is blocked, MusicApp retries the same URL with the system
+`curl` binary (no shell is involved; arguments are passed directly) and parses
+the response normally. Tokens and keys are stored locally in `localStorage`.
+The lyrics panel shows which site produced the text, marks when a fallback site
+was used and links to the source page.
 
 ### Sidecar lyrics format
 
@@ -356,13 +400,20 @@ artwork, lyrics and all other fields.
   - `providers.rs` — provider selection/dispatch for search and artwork URLs.
   - `artwork.rs` — provider-aware artwork download (raw bytes kept as returned), data-URL helpers, JPEG/PNG validation.
   - `genius.rs` — Genius search (official API when a token is set, public website search fallback) + song-page lyrics scraping (`div[data-lyrics-container]`), with automatic `curl` fallback when Cloudflare blocks reqwest.
+  - `musixmatch.rs` — Musixmatch official API (optional key) and signed public web flow (`token.get`, `track.search`, `track.lyrics.get`) with browser headers and `curl` fallback.
+  - `lrclib.rs` — LRCLIB search client with exact-match scoring, plain lyrics and LRC timestamp stripping.
+  - `lyricsovh.rs` — Lyrics.ovh client with title/artist variant retries.
+  - `custom_lyrics.rs` — custom site URL template validation/resolution, CSS-selector extraction and generic HTML fallback.
+  - `lyrics.rs` — multi-provider lyrics orchestrator (selected provider first, optional fallback through built-in sites).
+  - `web.rs` — shared browser-like HTTP helper with automatic system-`curl` retry on challenges/network errors.
   - `tags.rs` — lofty-based MP3/FLAC tag reading/writing, ID3v1 copy, safe rename, backup, `.lrc` sidecar, unselected-tag removal.
-  - `commands.rs` — Tauri commands: `scan_music_files`, `read_track`, `search_metadata`, `search_apple_music` (legacy), `fetch_artwork`, `fetch_genius_lyrics`, `apply_tags`.
+  - `commands.rs` — Tauri commands: `scan_music_files`, `read_track`, `search_metadata`, `search_apple_music` (legacy), `fetch_artwork`, `fetch_genius_lyrics` (legacy), `fetch_lyrics`, `apply_tags`.
   - `models.rs` — serde models shared with the frontend (camelCase).
 - `src/`
-  - `App.tsx` — application state, import, search, auto-match queues, lyrics/artwork fetching, apply flow and path updates after rename.
-  - `lib/normalize.ts` — tag-based query, provider value mapping, `- Single` normalization, Various Artists detection, thumbnail/path helpers.
-  - `lib/matching.ts` — relevance filtering, explicit/deluxe preference, album-over-single preference, album grouping and auto-match analysis.
+  - `App.tsx` — application state, import, search (featuring-free retry), auto-match queues (shared-album preference), lyrics/artwork fetching, apply flow and path updates after rename.
+  - `lib/normalize.ts` — tag-based query, provider value mapping, `- Single` normalization, Various Artists detection, featuring helpers, thumbnail/path helpers.
+  - `lib/matching.ts` — relevance filtering, explicit/deluxe preference, album-over-single preference, shared album detection/preference, album grouping and auto-match analysis.
+  - `lib/lyrics.ts` — lyrics provider options/order, custom site validation/URL preview and request building.
   - `lib/providers.ts` — provider labels, options and URL-based provider detection.
   - `lib/navigation.ts` — sidebar keyboard navigation helper (`↑`/`↓` previous/next track, guards text fields).
   - `lib/rename.ts` — rename template rendering and filename sanitisation/truncation.
@@ -373,8 +424,8 @@ artwork, lyrics and all other fields.
 ## Notes and limitations
 
 - Only `.mp3` and `.flac` are supported; other files are ignored during scanning.
-- Lyrics scraping depends on Genius page markup; if the markup changes, extraction may need updating. The public search endpoint is unofficial and can change or rate-limit requests.
+- Lyrics scraping depends on site markup; if Genius, Musixmatch or a custom page changes, extraction may need updating. Genius public search, the Musixmatch public web flow, LRCLIB and Lyrics.ovh are unofficial/public endpoints and can change or rate-limit requests.
 - Automatic rename rejects invalid names, extension changes and existing destination files; batch rename collisions are blocked in the preview. A failed rename after tags were written leaves the file at its original path (the error is shown in the result toast).
 - Apple Music results depend on the selected store country and on the public iTunes Search API. Deezer results depend on the public Deezer API and CDN; some fields (composer, comment, lyrics) are never provided by metadata providers and are kept from the file.
-- The app sends network requests only to `itunes.apple.com`, Apple's artwork CDN (`mzstatic.com`), `api.deezer.com`, Deezer's artwork CDN (`dzcdn.net`), `api.genius.com` and `genius.com` (via `curl` fallback when blocked).
+- The app sends network requests only to `itunes.apple.com`, Apple's artwork CDN (`mzstatic.com`), `api.deezer.com`, Deezer's artwork CDN (`dzcdn.net`), `api.genius.com` and `genius.com`, `musixmatch.com` and `api.musixmatch.com`, `lrclib.net`, `api.lyrics.ovh` / `lyrics.ovh`, and the custom lyrics site you configure (plus the `curl` fallback when blocked).
 - Updated macOS, Windows and Linux x86_64 builds are produced by the GitHub Actions workflow on every push; no prebuilt bundles are stored in the repository.

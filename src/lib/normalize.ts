@@ -194,6 +194,75 @@ export function applyFeaturingFormatting(
   };
 }
 
+/** Title with featuring credits removed, for broader fallback searches. */
+export function withoutFeaturingTitle(title: string): string {
+  const trimmed = title.trim();
+  if (!trimmed) {
+    return "";
+  }
+  const cleaned = extractFeaturing(trimmed).title;
+  return cleaned || trimmed;
+}
+
+/** Artist with featuring credits removed (e.g. "A feat. B" becomes "A"). */
+export function withoutFeaturingArtist(artist: string): string {
+  const trimmed = artist.trim();
+  if (!trimmed) {
+    return "";
+  }
+  const parsed = parseArtistFeaturing(trimmed);
+  return parsed.base.trim() || trimmed;
+}
+
+/** Free-text query with bracketed or trailing featuring credits removed. */
+export function withoutFeaturingQuery(query: string): string {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return "";
+  }
+  const cleaned = trimmed
+    .replace(BRACKETED_FEATURING, " ")
+    .replace(TRAILING_FEATURING, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || trimmed;
+}
+
+export interface FeaturingFreeSearch {
+  title: string;
+  artist: string;
+  query: string;
+}
+
+/**
+ * Build an alternative search request without featuring credits. Returns null
+ * when there is nothing to remove (or the resulting query is identical), so
+ * callers can safely retry only when it makes sense.
+ */
+export function featuringFreeSearch(
+  title: string,
+  artist: string,
+  currentQuery: string,
+): FeaturingFreeSearch | null {
+  const originalQuery = currentQuery.trim();
+  const trimmedTitle = title.trim();
+  const trimmedArtist = artist.trim();
+  const cleanTitle = withoutFeaturingTitle(trimmedTitle);
+  const cleanArtist = withoutFeaturingArtist(trimmedArtist);
+  const hintsChanged = cleanTitle !== trimmedTitle || cleanArtist !== trimmedArtist;
+  const query = hintsChanged
+    ? buildSearchQuery({ title: cleanTitle, artist: cleanArtist })
+    : withoutFeaturingQuery(originalQuery);
+  if (!query || query.toLowerCase() === originalQuery.toLowerCase()) {
+    return null;
+  }
+  return {
+    title: hintsChanged ? cleanTitle : trimmedTitle,
+    artist: hintsChanged ? cleanArtist : trimmedArtist,
+    query,
+  };
+}
+
 function normalizeNameForComparison(value: string): string {
   return value
     .toLowerCase()

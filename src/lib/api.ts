@@ -6,7 +6,8 @@ import type {
   ApplyResult,
   ApplyTagsRequest,
   ArtworkPayload,
-  GeniusLyrics,
+  LyricsRequest,
+  LyricsResult,
   MetadataProvider,
   TrackFileInfo,
 } from "../types";
@@ -66,12 +67,27 @@ export function fetchArtwork(
   );
 }
 
+export function fetchLyrics(request: LyricsRequest): Promise<LyricsResult> {
+  return invoke<LyricsResult>("fetch_lyrics", { request });
+}
+
+/** Kept for callers that explicitly target Genius (no cross-site fallback). */
 export function fetchGeniusLyrics(
   title: string,
   artist: string,
   token: string,
-): Promise<GeniusLyrics> {
-  return invoke<GeniusLyrics>("fetch_genius_lyrics", { title, artist, token });
+): Promise<LyricsResult> {
+  return fetchLyrics({
+    provider: "genius",
+    title,
+    artist,
+    fallback: false,
+    geniusToken: token,
+    musixmatchApiKey: "",
+    customSiteName: "",
+    customUrlTemplate: "",
+    customSelector: "",
+  });
 }
 
 export function applyTags(request: ApplyTagsRequest): Promise<ApplyResult> {
