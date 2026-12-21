@@ -78,6 +78,7 @@ fn build_url(artist: &str, title: &str) -> Result<String, String> {
         .map_err(|err| format!("URL Lyrics.ovh non valido: {err}"))?;
     url.path_segments_mut()
         .map_err(|_| "URL Lyrics.ovh non valido.".to_string())?
+        .pop_if_empty()
         .push(artist)
         .push(title);
     Ok(url.to_string())
