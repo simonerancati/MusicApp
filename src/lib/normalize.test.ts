@@ -142,25 +142,57 @@ describe("featuring formatting", () => {
   it("extracts bracketed and trailing featuring credits", () => {
     expect(extractFeaturing("Canzone (feat. B, C, D)")).toEqual({
       title: "Canzone",
-      featured: "B, C, D",
+      credits: [{ kind: "feat", artists: "B, C, D" }],
     });
     expect(extractFeaturing("Canzone [ft. B]")).toEqual({
       title: "Canzone",
-      featured: "B",
+      credits: [{ kind: "feat", artists: "B" }],
     });
     expect(extractFeaturing("Canzone featuring B & C")).toEqual({
       title: "Canzone",
-      featured: "B & C",
+      credits: [{ kind: "feat", artists: "B & C" }],
     });
     expect(extractFeaturing("Canzone (Live) [feat. B]")).toEqual({
       title: "Canzone (Live)",
-      featured: "B",
+      credits: [{ kind: "feat", artists: "B" }],
     });
     expect(extractFeaturing("Canzone (feat. B) - Remastered")).toEqual({
       title: "Canzone - Remastered",
-      featured: "B",
+      credits: [{ kind: "feat", artists: "B" }],
     });
-    expect(extractFeaturing("Canzone")).toEqual({ title: "Canzone", featured: "" });
+    expect(extractFeaturing("Canzone")).toEqual({ title: "Canzone", credits: [] });
+  });
+
+  it("recognizes with credits while preserving their notation", () => {
+    expect(extractFeaturing("Canzone (with B)")).toEqual({
+      title: "Canzone",
+      credits: [{ kind: "with", artists: "B" }],
+    });
+    expect(extractFeaturing("Canzone [With B, C]")).toEqual({
+      title: "Canzone",
+      credits: [{ kind: "with", artists: "B, C" }],
+    });
+    expect(
+      applyFeaturingFormatting("Canzone (with B, C)", "A", {
+        placement: "artist",
+        label: "feat.",
+      }),
+    ).toEqual({ title: "Canzone", artist: "A with B, C" });
+    expect(
+      applyFeaturingFormatting("Canzone [with B]", "A", {
+        placement: "artist",
+        label: "ft.",
+      }),
+    ).toEqual({ title: "Canzone", artist: "A with B" });
+  });
+
+  it("does not treat an unbracketed 'with' as featuring", () => {
+    expect(
+      applyFeaturingFormatting("Stay with Me", "A", {
+        placement: "artist",
+        label: "feat.",
+      }),
+    ).toEqual({ title: "Stay with Me", artist: "A" });
   });
 
   it("keeps the original title when featuring stays in the title", () => {
@@ -170,6 +202,12 @@ describe("featuring formatting", () => {
         label: "feat.",
       }),
     ).toEqual({ title: "Canzone (feat. B, C)", artist: "A" });
+    expect(
+      applyFeaturingFormatting("Canzone (with B)", "A", {
+        placement: "title",
+        label: "feat.",
+      }),
+    ).toEqual({ title: "Canzone (with B)", artist: "A" });
   });
 
   it("moves featuring to the artist with the chosen label", () => {
@@ -206,6 +244,12 @@ describe("featuring formatting", () => {
         label: "feat.",
       }),
     ).toEqual({ title: "(feat. B)", artist: "A" });
+    expect(
+      applyFeaturingFormatting("(with B)", "A", {
+        placement: "artist",
+        label: "feat.",
+      }),
+    ).toEqual({ title: "(with B)", artist: "A" });
   });
 
   it("does not duplicate an existing featuring credit", () => {
@@ -221,6 +265,39 @@ describe("featuring formatting", () => {
         label: "feat.",
       }),
     ).toEqual({ title: "Canzone", artist: "A feat. B, C" });
+    expect(
+      applyFeaturingFormatting("Canzone (with B)", "A with B", {
+        placement: "artist",
+        label: "feat.",
+      }),
+    ).toEqual({ title: "Canzone", artist: "A with B" });
+    expect(
+      applyFeaturingFormatting("Canzone (with C)", "A with B", {
+        placement: "artist",
+        label: "feat.",
+      }),
+    ).toEqual({ title: "Canzone", artist: "A with B, C" });
+  });
+
+  it("combines with credits with existing feat credits", () => {
+    expect(
+      applyFeaturingFormatting("Canzone (with C)", "A feat. B", {
+        placement: "artist",
+        label: "feat.",
+      }),
+    ).toEqual({ title: "Canzone", artist: "A feat. B with C" });
+    expect(
+      applyFeaturingFormatting("Canzone (feat. C)", "A with B", {
+        placement: "artist",
+        label: "feat.",
+      }),
+    ).toEqual({ title: "Canzone", artist: "A with B feat. C" });
+    expect(
+      applyFeaturingFormatting("Canzone (feat. B) (with C)", "A", {
+        placement: "artist",
+        label: "feat.",
+      }),
+    ).toEqual({ title: "Canzone", artist: "A feat. B with C" });
   });
 
   it("uses the artist preference when mapping provider values", () => {

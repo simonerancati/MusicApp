@@ -118,7 +118,7 @@ export function SettingsPanel({
   );
   const visibleTabs = SETTINGS_TABS.filter((tab) => tab.id !== "updates" || showUpdates);
   const featuringPreview = applyFeaturingFormatting(
-    "Canzone (feat. B, C, D)",
+    "Canzone (feat. B, C) (with D)",
     "A",
     { placement: form.featuringPlacement, label: form.featuringLabel },
   );
@@ -437,7 +437,10 @@ export function SettingsPanel({
               </button>
             ))}
           </div>
-          <small>Si applica quando i featuring vengono scritti nell'artista.</small>
+          <small>
+            Si applica ai crediti scritti come feat./ft./featuring; i crediti{" "}
+            <code>(with …)</code> mantengono invece <code>with</code>.
+          </small>
         </div>
         <div className="featuring-preview" aria-live="polite">
           <div className="featuring-preview-row">
@@ -452,8 +455,10 @@ export function SettingsPanel({
         <p className="settings-note">
           Esempio: <code>Canzone (feat. B, C, D)</code> con artista <code>A</code>. MusicApp
           riconosce i featuring tra parentesi o quadre e in coda al titolo (<code>feat.</code>,{" "}
-          <code>ft.</code>, <code>featuring</code>). Se l'artista contiene già un featuring, i
-          crediti vengono uniti senza duplicati.
+          <code>ft.</code>, <code>featuring</code>) e anche <code>(with A)</code> /{" "}
+          <code>[with A]</code>, che viene scritto come <code>B with A</code> mantenendo la
+          notazione <code>with</code>. Se l'artista contiene già un featuring, i crediti vengono
+          uniti senza duplicati.
         </p>
       </section>
 

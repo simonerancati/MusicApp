@@ -16,11 +16,24 @@ export function normalizeAlbumName(album: string): string {
 
 export const VARIOUS_ARTISTS = "Various Artists";
 
-const BRACKETED_FEATURING = /[\(\[]\s*(?:feat|ft|featuring)\.?\s+([^\)\]]+?)\s*[\)\]]/gi;
+const BRACKETED_FEATURING =
+  /[\(\[]\s*(featuring|feat|ft|with)\.?\s+([^\)\]]+?)\s*[\)\]]/gi;
 const TRAILING_FEATURING =
-  /(?:\s+[-\u2013\u2014]\s*)?\b(?:feat|ft|featuring)\.?\s+([^()\[\]]+?)\s*$/i;
-const ARTIST_FEATURING = /\b(?:feat|ft|featuring)\.?(?=\s|$)/i;
-const ARTIST_FEATURING_PARTS = /^(.*?)\s+\b(?:feat|ft|featuring)\.?\s+(.+)$/i;
+  /(?:\s+[-\u2013\u2014]\s*)?\b(?:featuring|feat|ft)\.?\s+([^()\[\]]+?)\s*$/i;
+const ARTIST_FEATURING = /\b(?:featuring|feat|ft)\.?(?=\s|$)/i;
+const ARTIST_CREDIT_MARKER = /\s+\b(featuring|feat|ft|with)\.?\s+/gi;
+
+export type FeaturingKind = "feat" | "with";
+
+export interface FeaturingCredit {
+  kind: FeaturingKind;
+  artists: string;
+}
+
+export interface ExtractedFeaturing {
+  title: string;
+  credits: FeaturingCredit[];
+}
 
 export interface FeaturingOptions {
   placement: FeaturingPlacement;
@@ -42,26 +55,25 @@ function cleanTitleAfterFeaturing(value: string): string {
 
 /**
  * Extract featuring credits from a title. Supports the common provider
- * formats `Song (feat. B, C)`, `Song [ft. B]` and `Song featuring B`, leaving
- * the rest of the title untouched.
+ * formats `Song (feat. B, C)`, `Song [ft. B]`, `Song (with B)` and
+ * `Song featuring B`, leaving the rest of the title untouched. `with` credits
+ * are tagged separately so they keep the `with` notation in the artist.
  */
-export function extractFeaturing(title: string): { title: string; featured: string } {
-  const featured: string[] = [];
-  let cleaned = title.replace(BRACKETED_FEATURING, (_match, artists: string) => {
-    const value = artists.trim();
-    if (value) {
-      featured.push(value);
-    }
-    return " ";
-  });
+export function extractFeaturing(title: string): ExtractedFeaturing {
+  const credits: FeaturingCredit[] = [];
+  let cleaned = title.replace(
+    BRACKETED_FEATURING,
+    (_match, marker: string, artists: string) => {
+      const kind: FeaturingKind = marker.toLowerCase() === "with" ? "with" : "feat";
+      addFeaturingCredit(credits, kind, artists);
+      return " ";
+    },
+  );
   cleaned = cleaned.replace(TRAILING_FEATURING, (_match, artists: string) => {
-    const value = artists.trim();
-    if (value) {
-      featured.push(value);
-    }
+    addFeaturingCredit(credits, "feat", artists);
     return "";
   });
-  return { title: cleanTitleAfterFeaturing(cleaned), featured: featured.join(", ") };
+  return { title: cleanTitleAfterFeaturing(cleaned), credits };
 }
 
 function mergeFeaturingText(existing: string, incoming: string): string {
@@ -84,10 +96,73 @@ function mergeFeaturingText(existing: string, incoming: string): string {
   return `${current}, ${next}`;
 }
 
+function addFeaturingCredit(
+  credits: FeaturingCredit[],
+  kind: FeaturingKind,
+  artists: string,
+): void {
+  const value = artists.trim();
+  if (!value) {
+    return;
+  }
+  const existing = credits.find((credit) => credit.kind === kind);
+  if (existing) {
+    existing.artists = mergeFeaturingText(existing.artists, value);
+  } else {
+    credits.push({ kind, artists: value });
+  }
+}
+
+function parseArtistFeaturing(artist: string): {
+  base: string;
+  credits: FeaturingCredit[];
+} {
+  const markerRegex = new RegExp(ARTIST_CREDIT_MARKER.source, "gi");
+  const first = markerRegex.exec(artist);
+  if (!first) {
+    return { base: artist, credits: [] };
+  }
+  const base = artist.slice(0, first.index).trim();
+  if (!base) {
+    return { base: artist, credits: [] };
+  }
+  const credits: FeaturingCredit[] = [];
+  let match: RegExpExecArray | null = first;
+  while (match) {
+    const kind: FeaturingKind = match[1].toLowerCase() === "with" ? "with" : "feat";
+    const start = match.index + match[0].length;
+    const next = markerRegex.exec(artist);
+    const end = next ? next.index : artist.length;
+    const value = artist
+      .slice(start, end)
+      .trim()
+      .replace(/^[,;]\s*/, "")
+      .replace(/[,;]\s*$/, "")
+      .trim();
+    addFeaturingCredit(credits, kind, value);
+    match = next;
+  }
+  return { base, credits };
+}
+
+function formatArtist(
+  base: string,
+  credits: FeaturingCredit[],
+  label: FeaturingLabel,
+): string {
+  const parts = base ? [base] : [];
+  for (const credit of credits) {
+    const prefix = credit.kind === "with" ? "with" : label;
+    parts.push(`${prefix} ${credit.artists}`);
+  }
+  return parts.join(" ");
+}
+
 /**
  * Apply the user's featuring preference to provider values. In `artist` mode
- * `Song (feat. B, C)` becomes title `Song` and artist `A feat. B, C`; the
- * original provider behavior is kept in `title` mode.
+ * `Song (feat. B, C)` becomes title `Song` and artist `A feat. B, C`;
+ * `Song (with B)` becomes `Song` and `A with B`, keeping the `with` notation.
+ * The original provider behavior is kept in `title` mode.
  */
 export function applyFeaturingFormatting(
   title: string,
@@ -101,30 +176,21 @@ export function applyFeaturingFormatting(
   }
 
   const extracted = extractFeaturing(cleanTitle);
-  if (!extracted.featured || !extracted.title) {
+  if (extracted.credits.length === 0 || !extracted.title) {
     return { title: cleanTitle, artist: cleanArtist };
   }
 
-  const nextTitle = extracted.title;
-  const existing = cleanArtist.match(ARTIST_FEATURING_PARTS);
-  if (existing) {
-    const baseArtist = existing[1].trim();
-    const featured = mergeFeaturingText(existing[2], extracted.featured);
-    return {
-      title: nextTitle,
-      artist: baseArtist
-        ? `${baseArtist} ${options.label} ${featured}`
-        : `${options.label} ${featured}`,
-    };
+  const parsed = parseArtistFeaturing(cleanArtist);
+  if (parsed.credits.length === 0 && ARTIST_FEATURING.test(cleanArtist)) {
+    return { title: extracted.title, artist: cleanArtist };
   }
-  if (ARTIST_FEATURING.test(cleanArtist)) {
-    return { title: nextTitle, artist: cleanArtist };
+  const credits = parsed.credits.map((credit) => ({ ...credit }));
+  for (const credit of extracted.credits) {
+    addFeaturingCredit(credits, credit.kind, credit.artists);
   }
   return {
-    title: nextTitle,
-    artist: cleanArtist
-      ? `${cleanArtist} ${options.label} ${extracted.featured}`
-      : `${options.label} ${extracted.featured}`,
+    title: extracted.title,
+    artist: formatArtist(parsed.base, credits, options.label),
   };
 }
 

@@ -54,7 +54,9 @@ Every change is previewed and confirmed before anything is written to disk.
   (`feat.`, `ft.`, `featuring`). Credits in brackets or at the end of the
   title (`feat.`, `ft.`, `featuring`) are extracted and merged with any
   featuring already present in the artist without duplicates; Album Artist
-  stays the main artist.
+  stays the main artist. `(with A)` / `[with A]` is also recognized and keeps
+  the `with` notation in the artist (`A with B`) instead of the configured
+  `feat.` label.
 - **Cover art** is fetched from the selected provider using its own URL format:
   Apple Music `{size}x{size}bb` (default `1500x1500bb`) or Deezer CDN
   `{size}x{size}-000000-80-0-0.jpg` (Deezer sizes are clamped to the CDN limit
@@ -294,7 +296,7 @@ Aggiornamenti) with segmented controls and sliders for numeric options.
 | Strip “- Single” | on | Remove Apple's `- Single` suffix from album names. |
 | Various Artists for multi-artist albums | off | Write `Various Artists` as Album Artist for compilations/soundtracks/multi-artist albums. |
 | Featuring placement | `title` | `title` keeps credits in the title; `artist` moves them to the Artist tag (e.g. `A feat. B, C`). |
-| Featuring label | `feat.` | Label used when featuring credits are written in the artist: `feat.`, `ft.` or `featuring`. |
+| Featuring label | `feat.` | Label used for `feat.`/`ft.`/`featuring` credits when they are written in the artist: `feat.`, `ft.` or `featuring`. `with` credits keep `with` (e.g. `A with B`). |
 | Default fields | all 15 | Tags selected by default for each new track. |
 | Overwrite + remove others | on | Remove unselected tags and all other tags/pictures in the file. |
 | Backup before write | on | Write a `.bak` copy of the audio file before changing it. |

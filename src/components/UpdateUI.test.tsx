@@ -106,7 +106,7 @@ describe("SettingsPanel featuring settings", () => {
     expect(html).toContain("Collaborazioni (featuring)");
     expect(html).toContain("Dove scrivere i featuring");
     expect(html).toContain("Etichetta featuring");
-    expect(html).toContain("A feat. B, C, D");
+    expect(html).toContain("A feat. B, C with D");
     expect(html).toContain("Ricerca");
     expect(html).toContain("Artisti");
   });
