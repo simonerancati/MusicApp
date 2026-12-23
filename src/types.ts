@@ -1,3 +1,8 @@
+export interface ExtraTag {
+  key: string;
+  value: string;
+}
+
 export interface TagSnapshot {
   title: string | null;
   artist: string | null;
@@ -16,6 +21,7 @@ export interface TagSnapshot {
   hasArtwork: boolean;
   artworkMime: string | null;
   artworkBytes: number | null;
+  extraTags: ExtraTag[];
 }
 
 export interface TrackFileInfo {

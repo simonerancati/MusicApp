@@ -81,6 +81,42 @@ describe("buildTrackPlan metadata", () => {
     expect(plan.request.removeUnselectedTags).toBe(false);
   });
 
+  it("previews removal of non-empty hidden tags when overwriting all other tags", () => {
+    const track = makeFileInfo({
+      title: "Song",
+      extraTags: [
+        { key: "compatible_brands", value: "M4A " },
+        { key: "major_brand", value: "isom" },
+        { key: "empty_hidden", value: "   " },
+      ],
+    });
+    const settings = makeSettings({ fields: ["title"], removeUnselectedTags: true });
+    const plan = buildTrackPlan(track, createDraft(track, settings), settings);
+
+    expect(plan.errors).toEqual([]);
+    const hiddenRemovals = plan.changes.filter(
+      (change) => change.field === "extraTag" && change.kind === "remove",
+    );
+    expect(hiddenRemovals).toEqual([
+      expect.objectContaining({ label: "Altro tag: compatible_brands", before: "M4A", after: "" }),
+      expect.objectContaining({ label: "Altro tag: major_brand", before: "isom", after: "" }),
+    ]);
+    expect(plan.removedCount).toBe(2);
+  });
+
+  it("keeps hidden tags out of the preview when partial writing is selected", () => {
+    const track = makeFileInfo({
+      title: "Song",
+      extraTags: [{ key: "compatible_brands", value: "M4A" }],
+    });
+    const settings = makeSettings({ fields: ["title"], removeUnselectedTags: false });
+    const plan = buildTrackPlan(track, createDraft(track, settings), settings);
+
+    expect(plan.changes).toEqual([]);
+    expect(plan.removedCount).toBe(0);
+    expect(plan.request.removeUnselectedTags).toBe(false);
+  });
+
   it("removes a selected field whose value is empty", () => {
     const track = makeFileInfo({ title: "Old title", artist: "Old artist" });
     const draft = draftFor(track);

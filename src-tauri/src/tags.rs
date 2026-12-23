@@ -1,8 +1,14 @@
 use crate::artwork::{decode_data_url, validate_artwork_bytes};
-use crate::models::{ApplyResult, ApplyTagsRequest, TagSnapshot, TagValues, TrackFileInfo};
-use lofty::config::WriteOptions;
-use lofty::file::TaggedFileExt;
+use crate::models::{
+    ApplyResult, ApplyTagsRequest, ExtraTag, TagSnapshot, TagValues, TrackFileInfo,
+};
+use lofty::config::{ParseOptions, WriteOptions};
+use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::flac::FlacFile;
 use lofty::id3::v1::Id3v1Tag;
+use lofty::id3::v2::Frame;
+use lofty::mpeg::MpegFile;
+use lofty::ogg::tag::VorbisComments;
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::tag::items::Timestamp;
 use lofty::tag::{Accessor, ItemKey, Tag, TagExt, TagType};
@@ -45,7 +51,7 @@ pub fn read_track_info(path: &Path) -> Result<TrackFileInfo, String> {
         .unwrap_or_default()
         .to_ascii_lowercase();
 
-    let tags = match lofty::read_from_path(path) {
+    let mut tags = match lofty::read_from_path(path) {
         Ok(tagged_file) => tagged_file
             .primary_tag()
             .or_else(|| tagged_file.first_tag())
@@ -62,6 +68,7 @@ pub fn read_track_info(path: &Path) -> Result<TrackFileInfo, String> {
             });
         }
     };
+    tags.extra_tags = read_extra_tags(path);
 
     Ok(TrackFileInfo {
         path: path.to_string_lossy().into_owned(),
@@ -117,6 +124,213 @@ fn snapshot_from_tag(tag: &Tag) -> TagSnapshot {
         has_artwork: first_picture.is_some(),
         artwork_mime,
         artwork_bytes: first_picture.and_then(|picture| u32::try_from(picture.data().len()).ok()),
+        extra_tags: Vec::new(),
+    }
+}
+
+fn trimmed_non_empty(value: &str) -> Option<&str> {
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+/// Keys already shown in `TagSnapshot`; they must not be repeated as extra tags.
+fn is_displayed_item_key(key: ItemKey) -> bool {
+    matches!(
+        key,
+        ItemKey::TrackTitle
+            | ItemKey::TrackArtist
+            | ItemKey::AlbumTitle
+            | ItemKey::AlbumArtist
+            | ItemKey::TrackNumber
+            | ItemKey::TrackTotal
+            | ItemKey::DiscNumber
+            | ItemKey::DiscTotal
+            | ItemKey::RecordingDate
+            | ItemKey::Year
+            | ItemKey::Genre
+            | ItemKey::Composer
+            | ItemKey::Comment
+            | ItemKey::Lyrics
+            | ItemKey::UnsyncLyrics
+            | ItemKey::Isrc
+    )
+}
+
+fn is_displayed_id3v2_frame(frame_id: &str) -> bool {
+    ItemKey::from_key(TagType::Id3v2, frame_id).is_some_and(is_displayed_item_key)
+}
+
+fn is_vorbis_artwork_key(key: &str) -> bool {
+    matches!(
+        key.to_ascii_uppercase().as_str(),
+        "METADATA_BLOCK_PICTURE" | "COVERART" | "COVERARTMIME"
+    )
+}
+
+fn vorbis_extra_tags(comments: &VorbisComments) -> Vec<ExtraTag> {
+    let mut extras = Vec::new();
+    for (key, value) in comments.items() {
+        let Some(value) = trimmed_non_empty(value) else {
+            continue;
+        };
+        if is_vorbis_artwork_key(key) {
+            continue;
+        }
+        if ItemKey::from_key(TagType::VorbisComments, key).is_some_and(is_displayed_item_key) {
+            continue;
+        }
+        extras.push(ExtraTag {
+            key: key.to_string(),
+            value: value.to_string(),
+        });
+    }
+    extras
+}
+
+fn user_text_key(description: &str, fallback: &str) -> Option<String> {
+    let description = description.trim();
+    if description.is_empty() {
+        return Some(fallback.to_string());
+    }
+    if ItemKey::from_key(TagType::Id3v2, description).is_some_and(is_displayed_item_key) {
+        return None;
+    }
+    Some(description.to_string())
+}
+
+fn id3v2_frame_extra_tag(frame: &Frame<'_>) -> Option<ExtraTag> {
+    let frame_id = frame.id_str();
+    match frame {
+        Frame::Text(text) => {
+            if is_displayed_id3v2_frame(frame_id) {
+                return None;
+            }
+            trimmed_non_empty(&text.value).map(|value| ExtraTag {
+                key: frame_id.to_string(),
+                value: value.to_string(),
+            })
+        }
+        Frame::UserText(text) => {
+            let key = user_text_key(&text.description, "TXXX")?;
+            trimmed_non_empty(&text.content).map(|value| ExtraTag {
+                key,
+                value: value.to_string(),
+            })
+        }
+        Frame::Url(url) => {
+            if is_displayed_id3v2_frame(frame_id) {
+                return None;
+            }
+            trimmed_non_empty(url.url()).map(|value| ExtraTag {
+                key: frame_id.to_string(),
+                value: value.to_string(),
+            })
+        }
+        Frame::UserUrl(url) => {
+            let key = user_text_key(&url.description, "WXXX")?;
+            trimmed_non_empty(&url.content).map(|value| ExtraTag {
+                key,
+                value: value.to_string(),
+            })
+        }
+        Frame::Timestamp(timestamp) => {
+            if is_displayed_id3v2_frame(frame_id) {
+                return None;
+            }
+            Some(ExtraTag {
+                key: frame_id.to_string(),
+                value: timestamp.timestamp.to_string(),
+            })
+        }
+        Frame::Popularimeter(popm) => {
+            let mut details = Vec::new();
+            if let Some(email) = trimmed_non_empty(&popm.email) {
+                details.push(format!("email={email}"));
+            }
+            details.push(format!("rating={}", popm.rating));
+            details.push(format!("counter={}", popm.counter));
+            Some(ExtraTag {
+                key: frame_id.to_string(),
+                value: details.join(", "),
+            })
+        }
+        Frame::KeyValue(pairs) => {
+            if is_displayed_id3v2_frame(frame_id) {
+                return None;
+            }
+            let rendered: Vec<String> = pairs
+                .key_value_pairs
+                .iter()
+                .filter_map(|(key, value)| {
+                    let value = trimmed_non_empty(value)?;
+                    Some(format!("{}={value}", key.trim()))
+                })
+                .collect();
+            if rendered.is_empty() {
+                None
+            } else {
+                Some(ExtraTag {
+                    key: frame_id.to_string(),
+                    value: rendered.join("; "),
+                })
+            }
+        }
+        Frame::Ownership(ownership) => {
+            let mut details = Vec::new();
+            if let Some(price) = trimmed_non_empty(&ownership.price_paid) {
+                details.push(format!("price={price}"));
+            }
+            if let Some(date) = trimmed_non_empty(&ownership.date_of_purchase) {
+                details.push(format!("date={date}"));
+            }
+            if let Some(seller) = trimmed_non_empty(&ownership.seller) {
+                details.push(format!("seller={seller}"));
+            }
+            if details.is_empty() {
+                None
+            } else {
+                Some(ExtraTag {
+                    key: frame_id.to_string(),
+                    value: details.join(", "),
+                })
+            }
+        }
+        // COMM/USLT and pictures feed the displayed fields; binary/unknown
+        // frames are not useful as text.
+        _ => None,
+    }
+}
+
+fn read_mp3_extra_tags(path: &Path) -> Option<Vec<ExtraTag>> {
+    let mut file = fs::File::open(path).ok()?;
+    let parse_options = ParseOptions::new()
+        .read_properties(false)
+        .read_cover_art(false);
+    let mpeg = MpegFile::read_from(&mut file, parse_options).ok()?;
+    let id3v2 = mpeg.id3v2()?;
+    Some(id3v2.iter().filter_map(id3v2_frame_extra_tag).collect())
+}
+
+fn read_flac_extra_tags(path: &Path) -> Option<Vec<ExtraTag>> {
+    let mut file = fs::File::open(path).ok()?;
+    let parse_options = ParseOptions::new()
+        .read_properties(false)
+        .read_cover_art(false);
+    let flac = FlacFile::read_from(&mut file, parse_options).ok()?;
+    let comments = flac.vorbis_comments()?;
+    Some(vorbis_extra_tags(comments))
+}
+
+fn read_extra_tags(path: &Path) -> Vec<ExtraTag> {
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("mp3") => read_mp3_extra_tags(path).unwrap_or_default(),
+        Some("flac") => read_flac_extra_tags(path).unwrap_or_default(),
+        _ => Vec::new(),
     }
 }
 
@@ -370,6 +584,9 @@ pub fn apply_tags(request: &ApplyTagsRequest) -> Result<ApplyResult, String> {
 
     if request.remove_unselected_tags {
         tag.clear();
+        // Drop format-specific companion data (unknown ID3v2 frames, TXXX/WXXX
+        // and Vorbis comments) as well; `clear` alone leaves it in place.
+        tag.re_map(tag_type);
         while tag.picture_count() > 0 {
             tag.remove_picture(0);
         }
@@ -616,6 +833,160 @@ mod tests {
             .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
             .unwrap();
         data_url_from_bytes(&bytes, "image/png")
+    }
+
+    fn add_mp3_hidden_tags(path: &Path) {
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        let mut mpeg = MpegFile::read_from(&mut file, ParseOptions::new()).unwrap();
+        if mpeg.id3v2().is_none() {
+            mpeg.set_id3v2(lofty::id3::v2::Id3v2Tag::new());
+        }
+        {
+            let tag = mpeg.id3v2_mut().expect("ID3v2 tag");
+            tag.insert_user_text("compatible_brands".into(), "M4A ".into());
+            tag.insert_user_text("major_brand".into(), "isom".into());
+            tag.insert_user_text("ALBUMARTIST".into(), "Displayed Album Artist".into());
+            tag.insert_user_text("EMPTY_HIDDEN".into(), "   ".into());
+        }
+        drop(file);
+        mpeg.save_to_path(path, WriteOptions::default()).unwrap();
+    }
+
+    fn add_flac_hidden_tags(path: &Path) {
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        let mut flac = FlacFile::read_from(&mut file, ParseOptions::new()).unwrap();
+        {
+            let comments = flac.vorbis_comments_mut().expect("Vorbis comments");
+            comments.insert("compatible_brands".into(), "M4A ".into());
+            comments.insert("major_brand".into(), "isom".into());
+            comments.insert("ENCODER".into(), "HiddenEncoder".into());
+            comments.insert("EMPTY_HIDDEN".into(), "   ".into());
+            comments.insert("TITLE".into(), "Displayed title".into());
+        }
+        drop(file);
+        flac.save_to_path(path, WriteOptions::default()).unwrap();
+    }
+
+    fn extra_value<'a>(extras: &'a [ExtraTag], key: &str) -> Option<&'a str> {
+        extras
+            .iter()
+            .find(|tag| tag.key.eq_ignore_ascii_case(key))
+            .map(|tag| tag.value.as_str())
+    }
+
+    #[test]
+    fn exposes_non_empty_hidden_tags_for_mp3_and_flac() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let mp3 = copy_fixture("sample.mp3", dir.path());
+        add_mp3_hidden_tags(&mp3);
+        let tags = read_track_info(&mp3).unwrap().tags;
+        assert_eq!(
+            extra_value(&tags.extra_tags, "compatible_brands"),
+            Some("M4A")
+        );
+        assert_eq!(extra_value(&tags.extra_tags, "major_brand"), Some("isom"));
+        assert_eq!(extra_value(&tags.extra_tags, "TSSE"), Some("Lavf61.7.103"));
+        assert_eq!(extra_value(&tags.extra_tags, "EMPTY_HIDDEN"), None);
+        assert_eq!(extra_value(&tags.extra_tags, "ALBUMARTIST"), None);
+        assert_eq!(tags.album_artist.as_deref(), Some("Displayed Album Artist"));
+
+        let flac = copy_fixture("sample.flac", dir.path());
+        add_flac_hidden_tags(&flac);
+        let tags = read_track_info(&flac).unwrap().tags;
+        assert_eq!(
+            extra_value(&tags.extra_tags, "compatible_brands"),
+            Some("M4A")
+        );
+        assert_eq!(extra_value(&tags.extra_tags, "major_brand"), Some("isom"));
+        assert_eq!(
+            extra_value(&tags.extra_tags, "ENCODER"),
+            Some("HiddenEncoder")
+        );
+        assert_eq!(extra_value(&tags.extra_tags, "EMPTY_HIDDEN"), None);
+        assert_eq!(extra_value(&tags.extra_tags, "TITLE"), None);
+        assert_eq!(tags.title.as_deref(), Some("Displayed title"));
+    }
+
+    #[test]
+    fn full_overwrite_removes_hidden_tags() {
+        let dir = tempfile::tempdir().unwrap();
+
+        for name in ["sample.mp3", "sample.flac"] {
+            let path = copy_fixture(name, dir.path());
+            if name.ends_with(".mp3") {
+                add_mp3_hidden_tags(&path);
+            } else {
+                add_flac_hidden_tags(&path);
+            }
+            let before = read_track_info(&path).unwrap().tags;
+            assert!(
+                extra_value(&before.extra_tags, "compatible_brands").is_some(),
+                "{name} should expose compatible_brands before writing"
+            );
+
+            apply_tags(&full_request(&path, png_data_url(64))).unwrap();
+
+            let after = read_track_info(&path).unwrap().tags;
+            assert!(
+                after.extra_tags.is_empty(),
+                "{name} should have no hidden tags left: {:?}",
+                after.extra_tags
+            );
+        }
+    }
+
+    #[test]
+    fn partial_write_preserves_hidden_tags() {
+        let dir = tempfile::tempdir().unwrap();
+
+        for name in ["sample.mp3", "sample.flac"] {
+            let path = copy_fixture(name, dir.path());
+            if name.ends_with(".mp3") {
+                add_mp3_hidden_tags(&path);
+            } else {
+                add_flac_hidden_tags(&path);
+            }
+
+            let request = ApplyTagsRequest {
+                path: path.to_string_lossy().into_owned(),
+                fields: vec!["title".into()],
+                values: TagValues {
+                    title: Some("Partially updated".into()),
+                    ..TagValues::default()
+                },
+                artwork_data_url: None,
+                artwork_size: 64,
+                remove_unselected_tags: false,
+                backup: false,
+                sidecar_lyrics: false,
+                rename_file_name: None,
+                write_id3v1: false,
+            };
+            let result = apply_tags(&request).unwrap();
+            assert_eq!(
+                result.track.tags.title.as_deref(),
+                Some("Partially updated")
+            );
+            assert_eq!(
+                extra_value(&result.track.tags.extra_tags, "compatible_brands"),
+                Some("M4A"),
+                "{name} should keep compatible_brands on partial writes"
+            );
+            assert_eq!(
+                extra_value(&result.track.tags.extra_tags, "major_brand"),
+                Some("isom"),
+                "{name} should keep major_brand on partial writes"
+            );
+        }
     }
 
     fn full_request(path: &Path, artwork: String) -> ApplyTagsRequest {

@@ -26,6 +26,7 @@ export function MetadataForm({
   onClearFields,
 }: MetadataFormProps) {
   const metadataFields = FIELD_DEFS.filter((field) => field.id !== "lyrics" && field.id !== "artwork");
+  const extraTags = (track.tags.extraTags ?? []).filter((tag) => tag.value.trim() !== "");
 
   return (
     <section className="card metadata-card">
@@ -116,6 +117,46 @@ export function MetadataForm({
           );
         })}
       </div>
+
+      {extraTags.length > 0 && (
+        <div className="extra-tags">
+          <div className="extra-tags-head">
+            <div>
+              <h3>Altri tag nel file</h3>
+              <p className="card-sub">
+                {settings.removeUnselectedTags
+                  ? "Tag presenti nel file non gestiti dai campi qui sopra: verranno rimossi con la sovrascrittura completa."
+                  : "Tag presenti nel file non gestiti dai campi qui sopra: resteranno invariati con la scrittura parziale."}
+              </p>
+            </div>
+            <span className="badge badge-neutral">{extraTags.length}</span>
+          </div>
+          <ul className="extra-tag-list">
+            {extraTags.map((tag, index) => (
+              <li
+                key={`${tag.key}-${index}`}
+                className={`extra-tag ${settings.removeUnselectedTags ? "is-removed" : ""}`}
+              >
+                <div className="extra-tag-head">
+                  <code className="extra-tag-key" title={tag.key}>
+                    {tag.key}
+                  </code>
+                  <span
+                    className={`badge badge-tiny ${
+                      settings.removeUnselectedTags ? "badge-danger" : "badge-neutral"
+                    }`}
+                  >
+                    {settings.removeUnselectedTags ? "verrà rimosso" : "mantenuto"}
+                  </span>
+                </div>
+                <span className="extra-tag-value" title={tag.value}>
+                  {truncateText(tag.value, 160)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }

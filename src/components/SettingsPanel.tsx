@@ -408,7 +408,8 @@ export function SettingsPanel({
               <strong>Sovrascrivi i tag selezionati e rimuovi gli altri</strong>
               <small>
                 I campi selezionati vengono sovrascritti; i campi non selezionati e tutti gli
-                altri tag presenti nel file vengono rimossi.
+                altri tag presenti nel file, inclusi quelli non visualizzati nei campi (per
+                esempio compatible_brands, major_brand, encoder), vengono rimossi.
               </small>
             </span>
           </label>

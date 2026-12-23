@@ -47,6 +47,7 @@ export function makeTags(overrides: Partial<TagSnapshot> = {}): TagSnapshot {
     hasArtwork: false,
     artworkMime: null,
     artworkBytes: null,
+    extraTags: [],
     ...overrides,
   };
 }

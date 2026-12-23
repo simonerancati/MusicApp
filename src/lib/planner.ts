@@ -21,7 +21,7 @@ import { providerLabel } from "./providers";
 export type PreviewKind = "write" | "remove" | "artwork" | "sidecar" | "rename";
 
 export interface PreviewChange {
-  field: FieldId | "lyricsSidecar" | "fileName";
+  field: FieldId | "lyricsSidecar" | "fileName" | "extraTag";
   label: string;
   before: string;
   after: string;
@@ -323,6 +323,23 @@ export function buildTrackPlan(
       kind: "remove",
     });
     removedCount += 1;
+  }
+
+  if (settings.removeUnselectedTags) {
+    for (const tag of track.tags.extraTags ?? []) {
+      const value = tag.value.trim();
+      if (!value) {
+        continue;
+      }
+      changes.push({
+        field: "extraTag",
+        label: `Altro tag: ${tag.key}`,
+        before: truncateText(value),
+        after: "",
+        kind: "remove",
+      });
+      removedCount += 1;
+    }
   }
 
   const requestFields: string[] = [];

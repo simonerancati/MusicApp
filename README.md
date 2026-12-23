@@ -94,6 +94,14 @@ Every change is previewed and confirmed before anything is written to disk.
   *“Sovrascrivi i tag selezionati e rimuovi gli altri”* is enabled (default),
   all other tags and pictures already in the file are removed. Otherwise only
   selected fields are touched.
+- **Hidden/extra tags**: every non-empty tag stored in the file outside the
+  editable fields (for example `compatible_brands`, `major_brand`, `ENCODER`,
+  `TSSE`, unmapped `TXXX`/`WXXX` frames, `TPUB`/`TCOP`/`TDRL` and arbitrary
+  FLAC Vorbis comments) is listed read-only under **Altri tag nel file** in the
+  metadata panel, with a badge showing whether it will be removed or kept.
+  Empty values and artwork/picture frames are not listed. With full overwrite
+  these tags are included in the confirmation preview and removed; with
+  partial writing they are preserved.
 - **Automatic ID3v1 copy (MP3)**: when enabled (default), after writing ID3v2
   tags the same final values are mirrored into an ID3v1 (“tag 1”) tag: title,
   artist, album, year, track number, comment and genre. ID3v1 is limited to 30
@@ -295,8 +303,10 @@ Actions workflow on every push and attached to the GitHub Release:
 4. Fetch lyrics manually from the lyrics panel, or let them be fetched
    automatically after a match from the site selected in Settings → Testi.
 5. Review or edit values and field checkboxes, then press **Applica brano** or
-   **Applica tutti**. The confirmation dialog lists writes, removals, artwork,
-   sidecar lyrics, automatic rename and backup path. Confirm to write.
+   **Applica tutti**. The metadata panel also lists non-empty hidden tags under
+   **Altri tag nel file**; the confirmation dialog lists writes, removals
+   (including hidden tags removed by full overwrite), artwork, sidecar lyrics,
+   automatic rename and backup path. Confirm to write.
 6. After writing, the track snapshot reloads from the file (and from the new
    path if it was renamed). A second apply will not rename it again unless the
    template result changes.
@@ -319,7 +329,7 @@ Aggiornamenti) with segmented controls and sliders for numeric options.
 | Featuring placement | `title` | `title` keeps credits in the title; `artist` moves them to the Artist tag (e.g. `A feat. B, C`). |
 | Featuring label | `feat.` | Label used for `feat.`/`ft.`/`featuring` credits when they are written in the artist: `feat.`, `ft.` or `featuring`. `with` credits keep `with` (e.g. `A with B`). |
 | Default fields | all 15 | Tags selected by default for each new track. |
-| Overwrite + remove others | on | Remove unselected tags and all other tags/pictures in the file. |
+| Overwrite + remove others | on | Remove unselected tags and all other tags/pictures in the file, including hidden tags listed under **Altri tag nel file** (shown in the confirmation preview). |
 | Backup before write | on | Write a `.bak` copy of the audio file before changing it. |
 | ID3v1 copy (MP3) | on | Mirror the final tags into the legacy ID3v1 (“tag 1”) tag of MP3 files. |
 | Auto-rename files | off | Rename the audio file after tags are written. |
@@ -406,7 +416,7 @@ artwork, lyrics and all other fields.
   - `custom_lyrics.rs` — custom site URL template validation/resolution, CSS-selector extraction and generic HTML fallback.
   - `lyrics.rs` — multi-provider lyrics orchestrator (selected provider first, optional fallback through built-in sites).
   - `web.rs` — shared browser-like HTTP helper with automatic system-`curl` retry on challenges/network errors.
-  - `tags.rs` — lofty-based MP3/FLAC tag reading/writing, ID3v1 copy, safe rename, backup, `.lrc` sidecar, unselected-tag removal.
+  - `tags.rs` — lofty-based MP3/FLAC tag reading/writing, hidden/extra tag exposure (raw ID3v2 frames and Vorbis comments), ID3v1 copy, safe rename, backup, `.lrc` sidecar, unselected-tag and companion-tag removal.
   - `commands.rs` — Tauri commands: `scan_music_files`, `read_track`, `search_metadata`, `search_apple_music` (legacy), `fetch_artwork`, `fetch_genius_lyrics` (legacy), `fetch_lyrics`, `apply_tags`.
   - `models.rs` — serde models shared with the frontend (camelCase).
 - `src/`
@@ -424,6 +434,7 @@ artwork, lyrics and all other fields.
 ## Notes and limitations
 
 - Only `.mp3` and `.flac` are supported; other files are ignored during scanning.
+- Hidden tags are displayed as read-only text for ID3v2 text/URL/user frames, timestamps, POPM, key/value and ownership frames, and FLAC/Vorbis comments. Blank values and artwork frames are not listed; binary/private frames are not rendered as text, but all hidden frames are still removed by full overwrite.
 - Lyrics scraping depends on site markup; if Genius, Musixmatch or a custom page changes, extraction may need updating. Genius public search, the Musixmatch public web flow, LRCLIB and Lyrics.ovh are unofficial/public endpoints and can change or rate-limit requests.
 - Automatic rename rejects invalid names, extension changes and existing destination files; batch rename collisions are blocked in the preview. A failed rename after tags were written leaves the file at its original path (the error is shown in the result toast).
 - Apple Music results depend on the selected store country and on the public iTunes Search API. Deezer results depend on the public Deezer API and CDN; some fields (composer, comment, lyrics) are never provided by metadata providers and are kept from the file.

@@ -1,5 +1,15 @@
 use serde::{Deserialize, Serialize};
 
+/// A non-empty tag present in the file that is not shown in the editable
+/// metadata fields (for example `compatible_brands`, `major_brand`, `ENCODER`
+/// or `TXXX`/standard ID3v2 frames such as `TSSE`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtraTag {
+    pub key: String,
+    pub value: String,
+}
+
 /// Snapshot of the tags currently stored in a music file.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +31,9 @@ pub struct TagSnapshot {
     pub has_artwork: bool,
     pub artwork_mime: Option<String>,
     pub artwork_bytes: Option<u32>,
+    /// Other non-empty tags stored in the file outside the displayed fields.
+    #[serde(default)]
+    pub extra_tags: Vec<ExtraTag>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

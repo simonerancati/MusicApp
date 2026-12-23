@@ -216,6 +216,84 @@ describe("UI render smoke tests", () => {
     expect(html).toContain("Match automatico");
   });
 
+  it("shows non-empty hidden tags and their removal status in the metadata form", () => {
+    const track = makeFileInfo({
+      title: "Bohemian Rhapsody",
+      extraTags: [
+        { key: "compatible_brands", value: "M4A " },
+        { key: "major_brand", value: "isom" },
+        { key: "empty_hidden", value: "   " },
+      ],
+    });
+    const renderWorkspace = (removeUnselectedTags: boolean) => {
+      const settings = makeSettings({ removeUnselectedTags });
+      return renderToString(
+        <TrackWorkspace
+          track={track}
+          draft={createDraft(track, settings)}
+          search={sampleSearch()}
+          settings={settings}
+          busy={null}
+          onChangeValue={noop}
+          onToggleField={noop}
+          onSelectAllFields={noop}
+          onClearFields={noop}
+          onQueryChange={noop}
+          onSearch={noop}
+          onSelectApple={noop}
+          onAutoMatch={noop}
+          onOpenConfirm={noop}
+          onReloadArtwork={noop}
+          onFetchLyrics={noop}
+          onOpenSettings={noop}
+          onOpenAlbumChoice={noop}
+        />,
+      );
+    };
+
+    const overwriteHtml = renderWorkspace(true);
+    expect(overwriteHtml).toContain("Altri tag nel file");
+    expect(overwriteHtml).toContain("compatible_brands");
+    expect(overwriteHtml).toContain("major_brand");
+    expect(overwriteHtml).toContain("M4A");
+    expect(overwriteHtml).toContain("isom");
+    expect(overwriteHtml).toContain("verrà rimosso");
+    expect(overwriteHtml).not.toContain("empty_hidden");
+
+    const partialHtml = renderWorkspace(false);
+    expect(partialHtml).toContain("Altri tag nel file");
+    expect(partialHtml).toContain("mantenuto");
+    expect(partialHtml).not.toContain("verrà rimosso");
+  });
+
+  it("previews hidden-tag removals in the confirmation dialog", () => {
+    const text = (html: string) => html.replace(/<!-- -->/g, "");
+    const settings = makeSettings({ fields: ["title"], removeUnselectedTags: true });
+    const track = makeFileInfo({
+      title: "Song",
+      extraTags: [
+        { key: "compatible_brands", value: "M4A" },
+        { key: "major_brand", value: "isom" },
+      ],
+    });
+    const plan = buildTrackPlan(track, createDraft(track, settings), settings);
+    const html = renderToString(
+      <ConfirmDialog
+        plans={[plan]}
+        mode="current"
+        settings={settings}
+        onConfirm={noop}
+        onClose={noop}
+      />,
+    );
+    expect(text(html)).toContain("2 rimossi");
+    expect(text(html)).toContain("Altro tag: compatible_brands");
+    expect(text(html)).toContain("Altro tag: major_brand");
+    expect(text(html)).toContain("M4A");
+    expect(text(html)).toContain("isom");
+    expect(text(html)).toContain("rimosso");
+  });
+
   it("renders lyrics UI for other built-in providers and custom sites", () => {
     // React inserts comment nodes between adjacent text/interpolation nodes.
     const text = (html: string) => html.replace(/<!-- -->/g, "");
